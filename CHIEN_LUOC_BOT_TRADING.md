@@ -222,7 +222,7 @@ Chiến lược quét xoay trục dòng tiền (Capital Rotation), liên tục s
 ### 8.3. Quản trị Rủi ro & Thời gian Nghỉ (Cooldown)
 * Stop Loss: $1.6 \times ATR(14)$.
 * Take Profit: Tỷ lệ R:R = 1:2.5.
-* Thời gian nghỉ Cooldown: Sau khi một coin bị dính Stop Loss, bot tạm dừng mở lại coin đó trong 60 phút để chống bẫy giá thị trường.
+* Thời gian nghỉ Smart Cooldown: Sau 2 lần dính Stop Loss liên tiếp trên cùng một coin, bot tạm dừng mở lại coin đó trong 45 phút (tương đương 3 nến M15) để chống bẫy giá thị trường; nếu mới dính SL 1 lần bot vẫn cho phép bắt nhịp rút chân đảo chiều.
 
 ---
 
@@ -232,12 +232,13 @@ Tất cả các bot trên hệ thống đều tuân thủ các quy tắc bảo v
 
 1. Định cỡ Vị thế Chuẩn theo Rủi ro (Pure Risk-Based Sizing):
    * Không dùng Margin cố định. Kích thước vị thế Notional = 1.00 USD / (Khoảng cách SL %).
-   * Khống chế trần ký quỹ Margin tối đa 20 USD/lệnh để tài khoản $100 luôn mở được ít nhất 3 lệnh an toàn.
+   * Giữ lại một khoản dự phòng Free Margin tối thiểu $3.00, mỗi bot có thể mở tối đa 5 vị thế độc lập.
    * Đảm bảo nếu chạm SL thì tài khoản chỉ mất tối đa ~1.00 USD (1% vốn ban đầu $100). Khi chạm TP 2R ăn trọn vẹn $2.00, TP 2.5R ăn $2.50.
-2. Khóa Tương quan Cấp Danh mục Toàn Hệ thống (Portfolio Correlation Lock):
-   * Toàn bộ 6 bot Futures chia sẻ một hạn mức chung: Tối đa không quá 2 vị thế cùng chiều Long hoặc Short được mở đồng thời trên toàn bộ thị trường.
-3. Cooldown 60 phút Sau Khi Dừng Lỗ:
-   * Khi bất kỳ bot nào dính Stop Loss trên một cặp coin, bot đó tự động kích hoạt chế độ nghỉ 60 phút với mã đó, tuyệt đối không nhảy vào mở lệnh lại ngay.
+2. Vận hành Độc lập Từng Bot:
+   * Toàn bộ 6 bot Futures hoạt động hoàn toàn độc lập, không bị khóa chéo hay giới hạn 2 vị thế cùng chiều trên toàn hệ thống.
+3. Cơ chế Smart Cooldown:
+   * Sau khi một coin dính Stop Loss lần 1, bot vẫn cho phép vào lại ngay nếu có nến xác nhận đảo chiều mạnh mẽ (bắt nhịp rút chân).
+   * Chỉ khi dính Stop Loss 2 lần liên tiếp trên cùng 1 coin, bot mới kích hoạt Smart Cooldown 45 phút để cách ly coin đó, chống bẫy quét râu kép.
 4. Phanh Ngắt Mạch Tự động (Circuit Breaker):
    * Nếu tài khoản của bất kỳ bot nào chạm ngưỡng sụt giảm vốn Max Drawdown $\ge 15\%$, hệ thống sẽ lập tức kích hoạt chế độ TẠM DỪNG MỞ LỆNH đối với bot đó để bảo toàn vốn và chờ rà soát.
 5. Cơ chế Kéo dời Hòa vốn (Breakeven Trailing):

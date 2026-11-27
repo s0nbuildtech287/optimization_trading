@@ -65,6 +65,7 @@ class PaperTradeEngine {
     this.snapshotTimer = null;
     this.lastEvaluations = {};
     this.slCooldowns = {}; // { [`${botId}_${symbol}`]: expireTimestamp }
+    this.consecutiveSlCounts = {}; // { [`${botId}_${symbol}`]: count } (Smart Cooldown sau 2 lần SL)
   }
 
   async init() {
@@ -344,11 +345,25 @@ class PaperTradeEngine {
 
     await paperTradeDao.deletePosition(pos.id);
 
-    // Kích hoạt Cooldown 60 phút nếu lệnh bị dừng lỗ (Stop Loss) để tránh bị thị trường vả liên tiếp
+    // Smart Cooldown: Chỉ kích hoạt thời gian nghỉ khi dính Stop Loss 2 lần liên tiếp trên cùng 1 coin
+    const cdKey = `${targetAccId}_${pos.symbol}`;
     if (exitReason === 'STOP_LOSS') {
-      const cdTime = (FUTURES_RISK && FUTURES_RISK.SL_COOLDOWN_MS) || (60 * 60 * 1000);
-      this.slCooldowns[`${targetAccId}_${pos.symbol}`] = Date.now() + cdTime;
-      console.log(`[PaperEngine] Kích hoạt Cooldown 60 phút sau khi SL cho ${pos.symbol} [${targetAccId}]`);
+      const prevCount = this.consecutiveSlCounts[cdKey] || 0;
+      const newCount = prevCount + 1;
+      this.consecutiveSlCounts[cdKey] = newCount;
+
+      const trigger = (FUTURES_RISK && FUTURES_RISK.CONSECUTIVE_SL_TRIGGER) || 2;
+      if (newCount >= trigger) {
+        const cdTime = (FUTURES_RISK && FUTURES_RISK.SL_COOLDOWN_MS) || (45 * 60 * 1000);
+        this.slCooldowns[cdKey] = Date.now() + cdTime;
+        console.log(`[PaperEngine] Kích hoạt Smart Cooldown ${Math.round(cdTime / 60000)} phút cho ${pos.symbol} [${targetAccId}] sau ${newCount} lần SL liên tiếp.`);
+      } else {
+        console.log(`[PaperEngine] ${pos.symbol} [${targetAccId}] dính SL lần ${newCount}/${trigger} — Chưa kích hoạt Cooldown, vẫn cho phép bắt nhịp rút chân.`);
+      }
+    } else if (exitReason === 'TAKE_PROFIT' || exitReason === 'BREAKEVEN' || netPnl > 0) {
+      // Khi chốt lời hoặc hòa vốn, reset lại chuỗi thua liên tiếp
+      this.consecutiveSlCounts[cdKey] = 0;
+      delete this.slCooldowns[cdKey];
     }
 
     const account = await paperTradeDao.getAccount(targetAccId);
@@ -465,11 +480,11 @@ class PaperTradeEngine {
   const tracked = account.tracked_symbols || ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'PAXGUSDT'];
   if (!tracked.includes(symbol)) return;
 
-  // 0. KIỂM TRA COOLDOWN SAU KHI SL: Không vào lại coin này trong 60 phút
+  // 0. KIỂM TRA SMART COOLDOWN: Nghỉ 45 phút nếu dính 2 lần SL liên tiếp trên cùng 1 coin
   const cdKey = `${bot.id}_${symbol}`;
   if (this.slCooldowns[cdKey] && Date.now() < this.slCooldowns[cdKey]) {
     const remainMins = Math.ceil((this.slCooldowns[cdKey] - Date.now()) / (60 * 1000));
-    console.log(`[PaperEngine-${bot.id}] Bỏ qua ${symbol}: Đang trong thời gian Cooldown sau SL (còn ${remainMins} phút).`);
+    console.log(`[PaperEngine-${bot.id}] Bỏ qua ${symbol}: Đang trong Smart Cooldown sau 2 lần SL liên tiếp (còn ${remainMins} phút).`);
     return;
   }
 
