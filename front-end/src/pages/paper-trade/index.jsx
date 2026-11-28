@@ -452,7 +452,7 @@ export default function PaperTradingPage() {
                   />
                 </Stack>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                  Vốn gốc: <b>${initialBalance.toFixed(2)} USDT</b> • Số dư ví: <b>${balance.toFixed(2)} USDT</b> • Đòn bẩy {account.leverage || 3}x • Rủi ro ${parseFloat(account.risk_per_trade || 2).toFixed(2)}/lệnh (Lệnh $10-$15)
+                  Vốn gốc: <b>${initialBalance.toFixed(2)} USDT</b> • Số dư ví: <b>${balance.toFixed(2)} USDT</b> • {account.account_type === 'SPOT' ? `Spot 1x • Mua gom: $${parseFloat(account.risk_per_trade || 20).toFixed(2)}/tranche` : `Đòn bẩy ${account.leverage || 5}x • Rủi ro: 2% vốn (~$${(balance * 0.02).toFixed(2)}/lệnh, Lãi kép)`}
                 </Typography>
               </Box>
             </Stack>
