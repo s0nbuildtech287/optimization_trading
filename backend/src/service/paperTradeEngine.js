@@ -188,8 +188,9 @@ class PaperTradeEngine {
           // Dời SL về Breakeven khi lãi >= 1.4R ($2.80)
           // Khóa thêm 0.05% để bảo toàn phí giao dịch sàn
           // Riêng Bot 4 (H4 Turtle) không áp dụng dời BE sớm để tránh bị quét văng khỏi sóng dài
-          const isH4Bot = bot.id === 'acc_futures_h4_trend';
-          const beThreshold = 2.80; // 1.4R với R = $2.00
+          const isH4Bot = bot.id === 'acc_futures_h4_trend' || bot.id === 'acc_futures_h4_breakout';
+          const posRisk = (pos.margin && leverage > 0) ? (Math.abs(entryPrice - stopLoss) * quantity) : 2.0;
+          const beThreshold = Math.max(2.80, posRisk * 1.4); // 1.4R theo quy mô rủi ro thực tế
           if (!isH4Bot && !isBreakeven && pnl >= beThreshold) {
             const lockedSl = pos.side === 'LONG' ? entryPrice * 1.0005 : entryPrice * 0.9995;
             await paperTradeDao.updatePosition(pos.id, {
@@ -554,9 +555,16 @@ class PaperTradeEngine {
   }
 
   const currentBalance = parseFloat(account.balance);
-  const targetRisk = FUTURES_RISK.TARGET_RISK_PER_TRADE || 1.0;
-  const riskPerTrade = Math.min(parseFloat(account.risk_per_trade) || targetRisk, targetRisk); // Chuẩn an toàn 1.00 USD (1% vốn $100)
-  const leverage = Math.max(parseInt(account.leverage, 10) || 5, 5); // Đòn bẩy tối thiểu 5x
+  // TOÀN BỘ 6 BOTS FUTURES CHẠY LÃI KÉP 2% VỐN (Compounding Risk-Based Sizing)
+  // Mỗi lệnh rủi ro đúng 2% tổng tài sản hiện tại (vốn tăng lệnh phình to, vốn giảm lệnh co lại)
+  // Tối thiểu $1.50 để bảo đảm khớp lệnh khi tài khoản nhỏ
+  const compoundingRisk = Math.max(1.50, currentBalance * 0.02);
+  const riskPerTrade = parseFloat(account.risk_per_trade) > 0 ? Math.max(compoundingRisk, parseFloat(account.risk_per_trade)) : compoundingRisk;
+  
+  // Đòn bẩy: Bot 6 dùng 3x (chuẩn swing H4), các bot khác dùng theo thiết lập (tối thiểu 5x)
+  const isH4Breakout = bot.id === 'acc_futures_h4_breakout';
+  const defaultLev = isH4Breakout ? 3 : 5;
+  const leverage = Math.max(parseInt(account.leverage, 10) || defaultLev, defaultLev);
   const entryPrice = signal.entryPrice;
   const stopLoss = signal.stopLoss;
   const takeProfit = signal.takeProfit;

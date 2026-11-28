@@ -24,7 +24,7 @@ Hệ thống được thiết kế theo mô hình Đấu trường Đa chiến l
 * Tính độc lập: Mỗi con bot quản lý một ví ảo riêng với vốn khởi điểm cố định $100.00 USDT.
 * Đa dạng hóa phong cách: Kết hợp hài hòa giữa Trend Following (ăn sóng dài), Mean Reversion (bắt biên sideway), Breakout/Squeeze (bắt nổ biến động), và Momentum Rotation (xoay trục theo coin dẫn dắt).
 * Bảo vệ tài khoản nhỏ: Không sử dụng Martingale/nhồi lệnh vô tội vạ; mọi lệnh Futures đều có Stop Loss tự động theo độ biến động thực tế (ATR) và tỷ lệ Lời:Lỗ (Risk:Reward) tối thiểu từ 1:1.5 đến 1:2.5.
-* Chuẩn hóa rủi ro: Áp dụng phương pháp định cỡ vị thế theo rủi ro định lượng (Risk-Based Sizing) khống chế mức lỗ ở 1% vốn ($1.00 / lệnh), loại bỏ rủi ro cháy tài khoản.
+* Chuẩn hóa rủi ro: Áp dụng phương pháp định cỡ vị thế theo rủi ro định lượng (Risk-Based Sizing) khống chế mức lỗ ở 2% vốn (tái đầu tư lãi kép 2% Equity, khởi điểm $2.00 / lệnh với vốn $100), loại bỏ rủi ro cháy tài khoản.
 
 ---
 
@@ -60,7 +60,7 @@ Chiến lược đi theo dòng chảy xu hướng chính của thị trường v
 
 * Khung thời gian: 15 phút (M15).
 * Đòn bẩy: 5x (Isolated Margin).
-* Rủi ro mỗi lệnh: 1% vốn ($1.00 / lệnh với vốn $100).
+* Rủi ro mỗi lệnh: Tái đầu tư lãi kép 2% vốn hiện tại (`0.02 * Equity`, khởi điểm $2.00 / lệnh với vốn $100).
 * Danh mục theo dõi (5 coin): `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `PAXGUSDT`.
 
 ### 3.1. Tín hiệu Mở vị thế LONG (Mua theo xu hướng tăng)
@@ -81,7 +81,7 @@ Chiến lược đi theo dòng chảy xu hướng chính của thị trường v
 
 ### 3.3. Quản trị Rủi ro & Mục tiêu
 * Stop Loss (SL): Đặt tại $1.5 \times ATR(14)$ (tối thiểu 0.8% giá với crypto, 0.35% với PAXG).
-* Take Profit (TP): Đặt tại tỷ lệ R:R = 1:2.0 ($2.0 \times \text{Khoảng cách SL}$, ăn $2.00 / lệnh).
+* Take Profit (TP): Đặt tại tỷ lệ R:R = 1:2.0 ($2.0 \times \text{Khoảng cách SL}$, ăn $4.00 / lệnh).
 * Kéo dời hòa vốn (Breakeven): Khi giá đi được $1.4R$ ($1.40), tự động dời SL về điểm hòa vốn (+0.05% phí sàn).
 
 ---
@@ -92,7 +92,7 @@ Chiến lược săn tìm lợi nhuận trong thị trường đi ngang (Sideway
 
 * Khung thời gian: 15 phút (M15).
 * Đòn bẩy: 5x.
-* Rủi ro mỗi lệnh: 1% vốn ($1.00 / lệnh).
+* Rủi ro mỗi lệnh: Tái đầu tư lãi kép 2% vốn hiện tại (`0.02 * Equity`, khởi điểm $2.00 / lệnh với vốn $100).
 * Danh mục theo dõi (5 coin): `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `PAXGUSDT`.
 
 ### 4.1. Bộ lọc Bắt buộc (Trend Filter)
@@ -123,7 +123,7 @@ Chiến lược săn các pha bùng nổ phá vỡ khỏi vùng tích lũy ngắ
 
 * Khung thời gian: 15 phút (M15).
 * Đòn bẩy: 5x.
-* Rủi ro mỗi lệnh: 1% vốn ($1.00 / lệnh).
+* Rủi ro mỗi lệnh: Tái đầu tư lãi kép 2% vốn hiện tại (`0.02 * Equity`, khởi điểm $2.00 / lệnh với vốn $100).
 * Danh mục theo dõi (5 coin an toàn): `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `PAXGUSDT`.
 
 ### 5.1. Tín hiệu Mở vị thế
@@ -149,7 +149,7 @@ Chiến lược săn sóng lớn dài hạn dựa trên hệ thống giao dịch
 
 * Khung thời gian: 4 giờ (H4).
 * Đòn bẩy: 5x.
-* Rủi ro mỗi lệnh: 1% vốn ($1.00 / lệnh).
+* Rủi ro mỗi lệnh: Tái đầu tư lãi kép 2% vốn hiện tại (`0.02 * Equity`, khởi điểm $2.00 / lệnh với vốn $100).
 * Tần suất: Tín hiệu thường ít hơn các bot M15; số lệnh thực tế phụ thuộc dữ liệu thị trường, không phải mức cố định 1–3 lệnh/tuần.
 * Danh mục theo dõi (5 coin): `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `PAXGUSDT`.
 
@@ -177,7 +177,7 @@ Chiến lược kinh điển của huyền thoại John Carter, bắt trọn cá
 
 * Khung thời gian: 15 phút (M15).
 * Đòn bẩy: 5x.
-* Rủi ro mỗi lệnh: 1% vốn ($1.00 / lệnh).
+* Rủi ro mỗi lệnh: Tái đầu tư lãi kép 2% vốn hiện tại (`0.02 * Equity`, khởi điểm $2.00 / lệnh với vốn $100).
 * Danh mục theo dõi (5 coin an toàn): `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `PAXGUSDT`.
 
 ### 7.1. Cơ chế Hoạt động (Hai Giai đoạn Siết Chặt)
@@ -238,9 +238,9 @@ Tính tín hiệu trên nến H4 đã đóng:
 Tất cả các bot trên hệ thống đều tuân thủ các quy tắc bảo vệ vốn định lượng:
 
 1. Định cỡ Vị thế Chuẩn theo Rủi ro (Pure Risk-Based Sizing):
-   * Không dùng Margin cố định. Kích thước vị thế Notional = 1.00 USD / (Khoảng cách SL %).
+   * Không dùng Margin cố định. Kích thước vị thế Notional = (2% * Equity) / (Khoảng cách SL %).
    * Giữ lại một khoản dự phòng Free Margin tối thiểu $3.00, mỗi bot có thể mở tối đa 5 vị thế độc lập.
-   * Đảm bảo nếu chạm SL thì tài khoản chỉ mất tối đa ~1.00 USD (1% vốn ban đầu $100). Khi chạm TP 2R ăn trọn vẹn $2.00, TP 2.5R ăn $2.50.
+   * Đảm bảo nếu chạm SL thì tài khoản chỉ mất đúng 2% vốn hiện tại (~$2.00 với vốn $100). Khi chạm TP 2R ăn trọn vẹn $4.00 (hoặc 4% vốn), TP 2.5R ăn $5.00.
 2. Vận hành Độc lập Từng Bot:
    * Toàn bộ 6 bot Futures hoạt động hoàn toàn độc lập, không bị khóa chéo hay giới hạn 2 vị thế cùng chiều trên toàn hệ thống.
 3. Cơ chế Smart Cooldown:
