@@ -1,4 +1,4 @@
-# TỔNG QUAN CHIẾN LƯỢC TOÀN BỘ BOT TRADING (SPOT & 6 BOTS FUTURES)
+# TỔNG QUAN CHIẾN LƯỢC TOÀN BỘ BOT TRADING (SPOT & 5 BOTS FUTURES)
 
 > Tài liệu kỹ thuật chi tiết về thuật toán, chỉ báo kỹ thuật, điều kiện vào/ra lệnh và cơ chế quản trị rủi ro của hệ thống Trading tự động.  
 > Cập nhật: Tháng 11/2026 — Môi trường vận hành: Binance Live Stream (M15 / H4).
@@ -13,8 +13,7 @@
 5. [Bot 3 (Futures): Breakout Momentum (Donchian 20 + Vol Spike)](#5-bot-3-futures-breakout-momentum-donchian-20--vol-spike)
 6. [Bot 4 (Futures): H4 Trend Sniper (Donchian 55 + EMA 50/200 - Turtle)](#6-bot-4-futures-h4-trend-sniper-donchian-55--ema-50200---turtle)
 7. [Bot 5 (Futures): TTM Squeeze Breakout (Bollinger + Keltner Lò Xo)](#7-bot-5-futures-ttm-squeeze-breakout-bollinger--keltner-lò-xo)
-8. [Bot 6 (Futures): Momentum Leader Scanner (Dòng tiền ROC 24h/6h)](#8-bot-6-futures-momentum-leader-scanner-dòng-tiền-roc-24h6h)
-9. [Hệ thống Quản trị Rủi ro Danh mục & Phanh dừng Khẩn cấp](#9-hệ-thống-quản-trị-rủi-ro-danh-mục--phanh-dừng-khẩn-cấp)
+8. [Hệ thống Quản trị Rủi ro Danh mục & Phanh dừng Khẩn cấp](#8-hệ-thống-quản-trị-rủi-ro-danh-mục--phanh-dừng-khẩn-cấp)
 
 ---
 
@@ -197,38 +196,7 @@ Chiến lược kinh điển của huyền thoại John Carter, bắt trọn cá
 
 ---
 
-## 8. Bot 6 (Futures): Momentum Leader Scanner (Dòng tiền ROC 24h/6h)
-
-Chiến lược quét xoay trục dòng tiền (Capital Rotation), liên tục sàng lọc để chọn ra đồng coin dẫn dắt thị trường (Top Gainer/Leader) có gia tốc tăng trưởng mạnh nhất.
-
-* Khung thời gian: 15 phút (M15).
-* Đòn bẩy: 5x.
-* Rủi ro mỗi lệnh: 1% vốn ($1.00 / lệnh).
-* Danh mục theo dõi (5 coin chính): `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `PAXGUSDT`.
-
-### 8.1. Các Chỉ số Định lượng (Quant Metrics)
-1. Tốc độ thay đổi giá 24h ($ROC_{24h}$): Đo lường tỷ lệ % tăng/giảm giá so với 96 nến trước.
-2. Tốc độ thay đổi giá 6h ($ROC_{6h}$): Đo lường tỷ lệ % tăng/giảm giá so với 24 nến gần nhất.
-3. Chỉ số Bùng nổ Khối lượng (Volume Ratio): So sánh $SMA(Volume, 10)$ với $SMA(Volume, 50)$.
-
-### 8.2. Tín hiệu Vào lệnh Siết chặt
-* LONG (Coin Dẫn sóng Tăng):
-  * $ROC_{24h} \ge +2.5\%$ và $ROC_{6h} \ge +1.0\%$.
-  * $Volume_{\text{Ratio}} \ge 1.5$ (khối lượng ngắn hạn gấp ít nhất 1.5 lần trung bình 50 nến).
-  * Cấu trúc tăng giá: Giá nằm trên $EMA 20$ và $EMA 20 > EMA 50$.
-* SHORT (Coin Bị Xả Dẫn đầu):
-  * $ROC_{24h} \le -2.5\%$ và $ROC_{6h} \le -1.0\%$.
-  * $Volume_{\text{Ratio}} \ge 1.5$.
-  * Cấu trúc giảm giá: Giá nằm dưới $EMA 20$ và $EMA 20 < EMA 50$.
-
-### 8.3. Quản trị Rủi ro & Thời gian Nghỉ (Cooldown)
-* Stop Loss: $1.6 \times ATR(14)$.
-* Take Profit: Tỷ lệ R:R = 1:2.5.
-* Thời gian nghỉ Smart Cooldown: Sau 2 lần dính Stop Loss liên tiếp trên cùng một coin, bot tạm dừng mở lại coin đó trong 45 phút (tương đương 3 nến M15) để chống bẫy giá thị trường; nếu mới dính SL 1 lần bot vẫn cho phép bắt nhịp rút chân đảo chiều.
-
----
-
-## 9. Hệ thống Quản trị Rủi ro Danh mục & Phanh dừng Khẩn cấp
+## 8. Hệ thống Quản trị Rủi ro Danh mục & Phanh dừng Khẩn cấp
 
 Tất cả các bot trên hệ thống đều tuân thủ các quy tắc bảo vệ vốn định lượng:
 
@@ -237,7 +205,7 @@ Tất cả các bot trên hệ thống đều tuân thủ các quy tắc bảo v
    * Giữ lại một khoản dự phòng Free Margin tối thiểu $3.00, mỗi bot có thể mở tối đa 5 vị thế độc lập.
    * Đảm bảo nếu chạm SL thì tài khoản chỉ mất tối đa ~1.00 USD (1% vốn ban đầu $100). Khi chạm TP 2R ăn trọn vẹn $2.00, TP 2.5R ăn $2.50.
 2. Vận hành Độc lập Từng Bot:
-   * Toàn bộ 6 bot Futures hoạt động hoàn toàn độc lập, không bị khóa chéo hay giới hạn 2 vị thế cùng chiều trên toàn hệ thống.
+   * Toàn bộ 5 bot Futures hoạt động hoàn toàn độc lập, không bị khóa chéo hay giới hạn 2 vị thế cùng chiều trên toàn hệ thống.
 3. Cơ chế Smart Cooldown:
    * Sau khi một coin dính Stop Loss lần 1, bot vẫn cho phép vào lại ngay nếu có nến xác nhận đảo chiều mạnh mẽ (bắt nhịp rút chân).
    * Chỉ khi dính Stop Loss 2 lần liên tiếp trên cùng 1 coin, bot mới kích hoạt Smart Cooldown 45 phút để cách ly coin đó, chống bẫy quét râu kép.

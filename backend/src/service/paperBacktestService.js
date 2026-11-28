@@ -395,8 +395,7 @@ module.exports = {
       'BOLLINGER_REVERSION',
       'BREAKOUT_MOMENTUM',
       'H4_TREND_SNIPER',
-      'TTM_SQUEEZE',
-      'MOMENTUM_LEADER'
+      'TTM_SQUEEZE'
     ];
     const results = await Promise.all(strategyKeys.map((strategyKey) => runBacktest({
       strategyKey, symbol, days, initialBalance, leverage, riskPerTrade, marginPerTrade: riskPerTrade
