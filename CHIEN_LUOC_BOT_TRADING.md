@@ -1,4 +1,4 @@
-# TỔNG QUAN CHIẾN LƯỢC TOÀN BỘ BOT TRADING (SPOT & 5 BOTS FUTURES)
+# TỔNG QUAN CHIẾN LƯỢC TOÀN BỘ BOT TRADING (SPOT & 6 BOTS FUTURES)
 
 > Tài liệu kỹ thuật chi tiết về thuật toán, chỉ báo kỹ thuật, điều kiện vào/ra lệnh và cơ chế quản trị rủi ro của hệ thống Trading tự động.  
 > Cập nhật: Tháng 11/2026 — Môi trường vận hành: Binance Live Stream (M15 / H4).
@@ -13,7 +13,8 @@
 5. [Bot 3 (Futures): Breakout Momentum (Donchian 20 + Vol Spike)](#5-bot-3-futures-breakout-momentum-donchian-20--vol-spike)
 6. [Bot 4 (Futures): H4 Trend Sniper (Donchian 55 + EMA 50/200 - Turtle)](#6-bot-4-futures-h4-trend-sniper-donchian-55--ema-50200---turtle)
 7. [Bot 5 (Futures): TTM Squeeze Breakout (Bollinger + Keltner Lò Xo)](#7-bot-5-futures-ttm-squeeze-breakout-bollinger--keltner-lò-xo)
-8. [Hệ thống Quản trị Rủi ro Danh mục & Phanh dừng Khẩn cấp](#8-hệ-thống-quản-trị-rủi-ro-danh-mục--phanh-dừng-khẩn-cấp)
+8. [Bot 6 (Futures): H4 Trend Breakout (Donchian 40 + Chandelier Trailing & Lãi kép 2%)](#8-bot-6-futures-h4-trend-breakout-donchian-40--chandelier-trailing--lãi-kép-2)
+9. [Hệ thống Quản trị Rủi ro Danh mục & Phanh dừng Khẩn cấp](#9-hệ-thống-quản-trị-rủi-ro-danh-mục--phanh-dừng-khẩn-cấp)
 
 ---
 
@@ -196,7 +197,43 @@ Chiến lược kinh điển của huyền thoại John Carter, bắt trọn cá
 
 ---
 
-## 8. Hệ thống Quản trị Rủi ro Danh mục & Phanh dừng Khẩn cấp
+## 8. Bot 6 (Futures): H4 Trend Breakout (Donchian 40 + Chandelier Trailing & Lãi kép 2%)
+
+Chiến lược săn siêu sóng xu hướng dài hạn kết hợp giữa Donchian Breakout, bộ lọc xu hướng vĩ mô EMA200, đo độ mạnh xu hướng ADX(14) và cơ chế Chandelier Trailing Stop bám trọn con sóng lớn, tích hợp quản trị vốn tái đầu tư lãi kép 2% vốn.
+
+* Khung thời gian: Nến 4 giờ (H4).
+* Đòn bẩy: 3x (Tối đa 3x Notional / Vốn, Isolated).
+* Rủi ro mỗi lệnh: Tái đầu tư lãi kép 2% tổng tài sản hiện tại (`0.02 * Equity`).
+* Danh mục theo dõi: `BTCUSDT`, `ETHUSDT`.
+
+### 8.1. Điều kiện Mở vị thế
+Tính tín hiệu trên nến H4 đã đóng:
+* LONG:
+  * Giá đóng cửa trên EMA200: $Close > EMA(200)$ (xu hướng vĩ mô tăng).
+  * Phá đỉnh Donchian 40: $Close > HighestHigh(40)$ của 40 nến H4 trước đó (~6.7 ngày).
+  * Bộ lọc xung lực ADX: $ADX(14) > 20$ (xác nhận thị trường có xu hướng, loại bỏ bẫy phá vỡ giả trong sideway).
+* SHORT:
+  * $Close < EMA(200)$
+  * $Close < LowestLow(40)$
+  * $ADX(14) > 20$
+* Giới hạn: Mỗi coin chỉ mở tối đa 1 vị thế tại một thời điểm.
+
+### 8.2. Thoát lệnh & Bám sóng (Chandelier Trailing Exit)
+* Stop Loss ban đầu: Đặt tại $Entry - 2.5 \times ATR(14)$ (đối với Long) hoặc $Entry + 2.5 \times ATR(14)$ (đối với Short).
+* Bỏ qua tín hiệu nếu $StopLoss_{\%} < 0.8\%$ (để tránh phí sàn chiếm tỷ lệ lớn của 1R).
+* Chandelier Trailing: Liên tục dời Stop Loss theo giá đóng cửa cao nhất kể từ lúc vào lệnh:
+  * $Stop_{\text{mới}} = \max(Stop_{\text{cũ}}, HighestClose - 3.0 \times ATR(14))$. Stop chỉ kéo lên theo chiều có lợi, tuyệt đối không bao giờ hạ xuống.
+  * Với Short: $Stop_{\text{mới}} = \min(Stop_{\text{cũ}}, LowestClose + 3.0 \times ATR(14))$.
+* Không đặt Take Profit cố định: Để lợi nhuận chạy tự do đón trọn các đợt sóng bùng nổ 10R - 20R.
+
+### 8.3. Định cỡ Vị thế Lãi kép (Compounding Risk Sizing)
+* $Risk_{\text{USD}} = 2\% \times Equity$ (tự động phình to khi có lãi và co nhỏ lại khi drawdown).
+* $Stop_{\%} = (2.5 \times ATR) / Entry$.
+* $Notional = \min(Risk_{\text{USD}} / Stop_{\%}, 3.0 \times Equity)$.
+
+---
+
+## 9. Hệ thống Quản trị Rủi ro Danh mục & Phanh dừng Khẩn cấp
 
 Tất cả các bot trên hệ thống đều tuân thủ các quy tắc bảo vệ vốn định lượng:
 
@@ -205,7 +242,7 @@ Tất cả các bot trên hệ thống đều tuân thủ các quy tắc bảo v
    * Giữ lại một khoản dự phòng Free Margin tối thiểu $3.00, mỗi bot có thể mở tối đa 5 vị thế độc lập.
    * Đảm bảo nếu chạm SL thì tài khoản chỉ mất tối đa ~1.00 USD (1% vốn ban đầu $100). Khi chạm TP 2R ăn trọn vẹn $2.00, TP 2.5R ăn $2.50.
 2. Vận hành Độc lập Từng Bot:
-   * Toàn bộ 5 bot Futures hoạt động hoàn toàn độc lập, không bị khóa chéo hay giới hạn 2 vị thế cùng chiều trên toàn hệ thống.
+   * Toàn bộ 6 bot Futures hoạt động hoàn toàn độc lập, không bị khóa chéo hay giới hạn 2 vị thế cùng chiều trên toàn hệ thống.
 3. Cơ chế Smart Cooldown:
    * Sau khi một coin dính Stop Loss lần 1, bot vẫn cho phép vào lại ngay nếu có nến xác nhận đảo chiều mạnh mẽ (bắt nhịp rút chân).
    * Chỉ khi dính Stop Loss 2 lần liên tiếp trên cùng 1 coin, bot mới kích hoạt Smart Cooldown 45 phút để cách ly coin đó, chống bẫy quét râu kép.

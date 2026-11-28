@@ -753,6 +753,84 @@ function evaluateMomentumLeaderStrategy(symbol, candles) {
   return { action: 'HOLD', symbol, indicators };
 }
 
+
+/**
+ * Bot 6: H4 Trend Breakout & Chandelier Trailing (Lãi kép 2%)
+ * - Khung nến H4
+ * - Bộ lọc xu hướng: close > EMA(200) cho Long, close < EMA(200) cho Short
+ * - Bộ lọc động lượng: ADX(14) > 20
+ * - Tín hiệu Long: close > HighestHigh(40) của 40 nến trước
+ * - Tín hiệu Short: close < LowestLow(40) của 40 nến trước
+ * - Quản trị rủi ro: SL ban đầu 2.5 * ATR(14), Chandelier Trailing 3.0 * ATR(14), trần TP 15R
+ */
+function evaluateH4TrendBreakoutStrategy(symbol, candles) {
+  if (!candles || candles.length < 50) return null;
+
+  const closes = candles.map((c) => c.close);
+  const currentCandle = candles[candles.length - 1];
+  const currentClose = currentCandle.close;
+
+  const past40 = candles.slice(-41, -1);
+  const highestHigh40 = Math.max(...past40.map((c) => c.high));
+  const lowestLow40 = Math.min(...past40.map((c) => c.low));
+
+  const ema200 = calculateEMA(closes, 200) || calculateEMA(closes, 100);
+  const atr = calculateATR(candles, 14);
+  const adx = calculateADX(candles, 14);
+
+  if (!ema200 || !atr || atr <= 0) return null;
+
+  const slDistance = 2.5 * atr;
+  const stopPct = slDistance / currentClose;
+  if (stopPct < 0.008) return null;
+
+  const indicators = {
+    highestHigh40: Number(highestHigh40.toFixed(2)),
+    lowestLow40: Number(lowestLow40.toFixed(2)),
+    ema200: Number(ema200.toFixed(2)),
+    atr: Number(atr.toFixed(2)),
+    adx: Number((adx || 0).toFixed(1))
+  };
+
+  const isLong = currentClose > ema200 && currentClose > highestHigh40 && (adx || 0) > 20;
+  if (isLong) {
+    const stopLoss = Number((currentClose - slDistance).toFixed(4));
+    const takeProfit = Number((currentClose + slDistance * 15.0).toFixed(4));
+
+    return {
+      action: 'LONG',
+      symbol,
+      entryPrice: currentClose,
+      stopLoss,
+      takeProfit,
+      riskDistance: slDistance,
+      rrRatio: 15.0,
+      reason: `H4 Donchian 40 Breakout (${highestHigh40}), close > EMA200 (${ema200.toFixed(1)}), ADX=${(adx||0).toFixed(1)} > 20 (Chandelier Trailing)`,
+      indicators
+    };
+  }
+
+  const isShort = currentClose < ema200 && currentClose < lowestLow40 && (adx || 0) > 20;
+  if (isShort) {
+    const stopLoss = Number((currentClose + slDistance).toFixed(4));
+    const takeProfit = Number((currentClose - slDistance * 15.0).toFixed(4));
+
+    return {
+      action: 'SHORT',
+      symbol,
+      entryPrice: currentClose,
+      stopLoss,
+      takeProfit,
+      riskDistance: slDistance,
+      rrRatio: 15.0,
+      reason: `H4 Donchian 40 Breakdown (${lowestLow40}), close < EMA200 (${ema200.toFixed(1)}), ADX=${(adx||0).toFixed(1)} > 20 (Chandelier Trailing)`,
+      indicators
+    };
+  }
+
+  return { action: 'HOLD', symbol, indicators };
+}
+
 module.exports = {
   calculateEMA,
   calculateRSI,
@@ -764,6 +842,7 @@ module.exports = {
   evaluateBollingerMeanReversionStrategy,
   evaluateBreakoutMomentumStrategy,
   evaluateH4TrendSniperStrategy,
+  evaluateH4TrendBreakoutStrategy,
   evaluateTTMSqueezeStrategy,
   evaluateMomentumLeaderStrategy
 };

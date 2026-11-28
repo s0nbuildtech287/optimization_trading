@@ -101,6 +101,16 @@ const STRATEGIES = [
     desc: 'Bắt điểm nổ biến động khi dải Bollinger nén chặt trong Keltner Channel. Cắt lỗ siêu ngắn 1.5 ATR, chốt lời 2.5R, loại bỏ 80% bẫy giả.',
     color: '#fa541c',
     icon: <ThunderboltOutlined style={{ fontSize: 22 }} />
+  },
+  {
+    key: 'H4_TREND_BREAKOUT',
+    bot: 'Bot 6',
+    name: 'H4 Trend Breakout (Chandelier)',
+    badge: 'Donchian 40 + ADX + Chandelier',
+    market: 'Xu Hướng Dài H4 (Lãi kép 2%)',
+    desc: 'Phá vỡ kênh Donchian 40 + lọc EMA200 và ADX>20. Bám sóng bằng Chandelier Trailing Exit (3 ATR), tái đầu tư lãi kép 2% vốn.',
+    color: '#13c2c2',
+    icon: <RiseOutlined style={{ fontSize: 22 }} />
   }
 ];
 
@@ -574,7 +584,7 @@ export default function LabTradingPage() {
                   {loading ? 'Đang Chạy Mô Phỏng...' : 'Bắt Đầu Thử Nghiệm'}
                 </Button>
                 <Button fullWidth variant="outlined" size="small" onClick={handleRunPortfolio} disabled={loading} sx={{ mt: 1, fontWeight: 700 }}>
-                  So sánh Portfolio 5 Bot
+                  So sánh Portfolio 6 Bot
                 </Button>
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: 'center', mt: 0.8, fontSize: 11 }}>
                   {isH4Strategy

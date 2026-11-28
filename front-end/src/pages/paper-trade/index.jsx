@@ -560,7 +560,8 @@ export default function PaperTradingPage() {
             { id: 'acc_futures_reversion', name: 'Bot 2: Bollinger Reversion', desc: 'Đảo chiều Sideway dải Bollinger Bands + RSI Quá mua/bán', equity: 100, balance: 100, pnl: 0, pnlPct: 0, winrate: 0, total_trades: 0, is_bot_active: true },
             { id: 'acc_futures_breakout', name: 'Bot 3: Breakout Momentum', desc: 'Phá vỡ đỉnh/đáy 20 nến Donchian + Bùng nổ Volume', equity: 100, balance: 100, pnl: 0, pnlPct: 0, winrate: 0, total_trades: 0, is_bot_active: true },
             { id: 'acc_futures_h4_trend', name: 'Bot 4: H4 Trend Sniper', desc: 'Kênh Donchian 55 + EMA 50/200 khung H4 (Turtle Trend)', equity: 100, balance: 100, pnl: 0, pnlPct: 0, winrate: 0, total_trades: 0, is_bot_active: true },
-            { id: 'acc_futures_ttm_squeeze', name: 'Bot 5: TTM Squeeze Breakout', desc: 'Nén biến động Bollinger Bands + Keltner Channel (Lò xo bung)', equity: 100, balance: 100, pnl: 0, pnlPct: 0, winrate: 0, total_trades: 0, is_bot_active: true }
+            { id: 'acc_futures_ttm_squeeze', name: 'Bot 5: TTM Squeeze Breakout', desc: 'Nén biến động Bollinger Bands + Keltner Channel (Lò xo bung)', equity: 100, balance: 100, pnl: 0, pnlPct: 0, winrate: 0, total_trades: 0, is_bot_active: true },
+            { id: 'acc_futures_h4_breakout', name: 'Bot 6: H4 Trend Breakout', desc: 'Donchian 40 + EMA200 + ADX20 & Chandelier Trailing (Lãi kép 2%)', equity: 100, balance: 100, pnl: 0, pnlPct: 0, winrate: 0, total_trades: 0, is_bot_active: true }
           ]).map((bot, bIdx) => {
             const isSelected = selectedBotId === bot.id;
             const isPnlPositive = (bot.pnl || 0) >= 0;

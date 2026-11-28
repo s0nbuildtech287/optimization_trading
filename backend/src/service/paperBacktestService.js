@@ -91,7 +91,8 @@ async function runBacktest({
   const isH4 = strategyKey === 'H4_TREND_SNIPER';
   const interval = isH4 ? '4h' : '15m';
   const queryDays = isH4 ? Math.max(days, 60) : days;
-  const minCandles = isH4 ? 60 : (strategyKey === 'TTM_SQUEEZE' ? 60 : (strategyKey === 'MOMENTUM_LEADER' ? 100 : 210));
+  const minCandles = isH4 ? 60 : (strategyKey === 'TTM_SQUEEZE',
+      'H4_TREND_BREAKOUT' ? 60 : (strategyKey === 'MOMENTUM_LEADER' ? 100 : 210));
 
   const candles = await fetchBinanceKlines(symbol, interval, queryDays);
   if (!candles || candles.length < minCandles) {
@@ -113,6 +114,10 @@ async function runBacktest({
   } else if (strategyKey === 'TTM_SQUEEZE') {
     evaluator = paperStrategyService.evaluateTTMSqueezeStrategy;
     strategyName = 'TTM Squeeze Breakout (BB + Keltner)';
+  } else if (strategyKey === 'H4_TREND_BREAKOUT') {
+    evaluator = paperStrategyService.evaluateH4TrendBreakoutStrategy;
+    strategyName = 'H4 Trend Breakout (Chandelier Trailing)';
+    isH4 = true;
   } else if (strategyKey === 'MOMENTUM_LEADER') {
     evaluator = paperStrategyService.evaluateMomentumLeaderStrategy;
     strategyName = 'Momentum Leader Scanner';

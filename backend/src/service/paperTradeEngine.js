@@ -45,6 +45,14 @@ const FUTURES_BOTS = [
     strategyKey: 'TTM_SQUEEZE',
     interval: '15m',
     evaluator: paperStrategyService.evaluateTTMSqueezeStrategy
+  },
+  {
+    id: 'acc_futures_h4_breakout',
+    name: 'Bot 6: H4 Trend Breakout',
+    desc: 'Donchian 40 + EMA200 + ADX20 & Chandelier Trailing (Lãi kép 2%)',
+    strategyKey: 'H4_TREND_BREAKOUT',
+    interval: '4h',
+    evaluator: paperStrategyService.evaluateH4TrendBreakoutStrategy
   }
 ];
 
@@ -444,6 +452,42 @@ class PaperTradeEngine {
             console.log(`[PaperEngine-Bot4] Turtle Trailing Exit SHORT ${symbol} @ ${currentCandle.close} (vượt đỉnh 20 nến H4: ${highestHigh20})`);
             await this.closeFuturesPosition(pos, currentCandle.close, 'TURTLE_TRAILING_EXIT');
             continue;
+          }
+        }
+
+        
+        // 1b. Kiểm tra Chandelier Trailing Exit cho Bot 6 (H4 Trend Breakout)
+        if (bot.id === 'acc_futures_h4_breakout' && pos && candles && candles.length >= 20) {
+          const atr = paperStrategyService.calculateATR(candles, 14);
+          if (atr) {
+            const currentCandle = candles[candles.length - 1];
+            const currentClose = currentCandle.close;
+            let highestClose = pos.highest_price ? parseFloat(pos.highest_price) : parseFloat(pos.entry_price);
+            let lowestClose = pos.lowest_price ? parseFloat(pos.lowest_price) : parseFloat(pos.entry_price);
+
+            if (pos.side === 'LONG') {
+              highestClose = Math.max(highestClose, currentClose);
+              const chandelierStop = highestClose - 3.0 * atr;
+              if (chandelierStop > parseFloat(pos.stop_loss)) {
+                console.log(`[PaperEngine-Bot6] Kéo Chandelier Trailing Stop LONG ${symbol}: ${pos.stop_loss} -> ${chandelierStop.toFixed(4)}`);
+                await paperTradeDao.updatePosition(pos.id, {
+                  stop_loss: Number(chandelierStop.toFixed(4)),
+                  highest_price: highestClose
+                });
+                pos.stop_loss = chandelierStop;
+              }
+            } else if (pos.side === 'SHORT') {
+              lowestClose = Math.min(lowestClose, currentClose);
+              const chandelierStop = lowestClose + 3.0 * atr;
+              if (chandelierStop < parseFloat(pos.stop_loss)) {
+                console.log(`[PaperEngine-Bot6] Kéo Chandelier Trailing Stop SHORT ${symbol}: ${pos.stop_loss} -> ${chandelierStop.toFixed(4)}`);
+                await paperTradeDao.updatePosition(pos.id, {
+                  stop_loss: Number(chandelierStop.toFixed(4)),
+                  lowest_price: lowestClose
+                });
+                pos.stop_loss = chandelierStop;
+              }
+            }
           }
         }
 

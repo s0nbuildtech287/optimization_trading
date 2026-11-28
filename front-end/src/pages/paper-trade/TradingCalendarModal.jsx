@@ -51,6 +51,7 @@ const FILTER_OPTIONS = [
   { id: 'acc_futures_breakout', label: 'Bot 3: Breakout Momentum' },
   { id: 'acc_futures_h4_trend', label: 'Bot 4: H4 Trend Sniper' },
   { id: 'acc_futures_ttm_squeeze', label: 'Bot 5: TTM Squeeze Breakout' },
+  { id: 'acc_futures_h4_breakout', label: 'Bot 6: H4 Trend Breakout' },
   { id: 'SPOT', label: '🪙 Binance Spot (DCA)' }
 ];
 
