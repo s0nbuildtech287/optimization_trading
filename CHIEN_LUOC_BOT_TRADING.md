@@ -34,21 +34,23 @@ Chiến lược gom hàng giao ngay (Spot) an toàn, tích sản dựa trên vù
 
 * Khung thời gian: Nến 15 phút (M15).
 * Danh mục áp dụng (5 coin an toàn): `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `PAXGUSDT`.
-* Kích thước 1 đợt mua (Tranche): Mặc định $10.00 USDT (10% vốn ban đầu).
+* Kích thước 1 đợt mua (Tranche): Mặc định $20.00 USDT (20% vốn ban đầu).
 * Đòn bẩy: 1x (Giao ngay không vay nợ).
 
 ### 2.1. Điều kiện Mua gom (Buy Entry)
 1. Bộ lọc danh mục: Coin phải nằm trong danh mục 5 mã được cấp phép.
-2. Bộ lọc xu hướng vĩ mô H4 (Macro Trend Filter): Giá hiện tại không được rơi sâu hơn 5% dưới đường EMA50 khung H4 (tránh bắt dao rơi khi thị trường rơi tự do vào downtrend lớn).
-3. Tín hiệu Quá bán: Chỉ báo $RSI(14) \le 35$.
-4. Quy tắc Gom thêm (DCA Rules - Khi đã có vị thế):
+2. Bộ lọc xu hướng vĩ mô H4 (Macro Trend Filter): Giá hiện tại không được thấp hơn 2.5% so với EMA50 khung H4.
+3. Xác nhận H4: RSI(14) khung H4 phải từ 35 trở lên, tránh mua khi xu hướng giảm quá mạnh.
+4. Tín hiệu Quá bán M15: Chỉ báo $RSI(14) \le 35$.
+5. Quy tắc Gom thêm (DCA Rules - Khi đã có vị thế):
    * Quy tắc bước giá: Giá hiện tại phải thấp hơn ít nhất 3% so với giá vốn trung bình (`avg_buy_price`) trước đó mới được mua tranche tiếp theo.
-   * Giới hạn số lần gom: Tối đa 3 tranches cho mỗi coin (tối đa $30 / coin), tránh việc dồn toàn bộ vốn vào 1 mã duy nhất.
-   * Phanh dừng DCA (DCA Stop): Nếu vị thế đang âm sâu $\ge 10\%$, bot tuyệt đối KHÔNG gom thêm để bảo toàn tiền mặt.
+   * Giới hạn số lần gom: Tối đa 3 tranches cho mỗi coin (tối đa $60 / coin), tránh việc dồn toàn bộ vốn vào 1 mã duy nhất.
+   * Phanh dừng DCA (DCA Stop): Nếu vị thế đang âm từ 6% trở lên, bot không gom thêm.
 
 ### 2.2. Điều kiện Thoát lệnh (Exit Rules)
-* Chốt lời (Take Profit): Tự động bán sạch 100% khi lợi nhuận đạt $\ge +5.0\%$ so với giá vốn trung bình.
-* Cắt lỗ bảo vệ (Stop Loss): Tự động bán sạch khi mức lỗ chạm $\le -12.0\%$ so với giá vốn trung bình để bảo vệ dòng vốn.
+* Chốt lời theo từng coin: BTC/ETH ở $\ge +4.5\%$, SOL/BNB ở $\ge +5.0\%$, PAXG ở $\ge +3.0\%$ so với giá vốn trung bình; bot bán sạch vị thế.
+* Cắt lỗ bảo vệ (Stop Loss): Tự động bán sạch khi mức lỗ chạm $\le -9.0\%$ so với giá vốn trung bình.
+* Giới hạn thời gian giữ: Tự động thoát sau tối đa 21 ngày kể từ lần mở vị thế hiện tại.
 
 ---
 
@@ -111,7 +113,7 @@ Chiến lược săn tìm lợi nhuận trong thị trường đi ngang (Sideway
 
 ### 4.3. Quản trị Rủi ro & Mục tiêu
 * Stop Loss: $1.2 \times ATR(14)$.
-* Take Profit: Mục tiêu chốt lời là trục giữa $SMA 20$ (Mean Reversion) hoặc tối thiểu $1.4R - 1.5R$.
+* Take Profit: Mục tiêu cố định tại trục giữa Bollinger/SMA20. Bot chỉ vào lệnh khi khoảng cách từ điểm vào đến SMA20 đạt ít nhất $1.2R$; không tự động chọn TP 1.4R hoặc 1.5R.
 
 ---
 
@@ -148,16 +150,16 @@ Chiến lược săn sóng lớn dài hạn dựa trên hệ thống giao dịch
 * Khung thời gian: 4 giờ (H4).
 * Đòn bẩy: 5x.
 * Rủi ro mỗi lệnh: 1% vốn ($1.00 / lệnh).
-* Tần suất: Ít lệnh (1–3 lệnh/tuần), nhưng mỗi lệnh đều giữ theo sóng lớn kéo dài nhiều ngày.
+* Tần suất: Tín hiệu thường ít hơn các bot M15; số lệnh thực tế phụ thuộc dữ liệu thị trường, không phải mức cố định 1–3 lệnh/tuần.
 * Danh mục theo dõi (5 coin): `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `PAXGUSDT`.
 
 ### 6.1. Tín hiệu Vào lệnh
 * LONG:
   * Giá đóng cửa nến H4 vượt đỉnh 55 nến H4 trước đó (tương đương đỉnh ~9 ngày).
-  * Xác nhận xu hướng vĩ mô: $EMA 50 \ge EMA 200$ trên khung H4.
+  * Xác nhận xu hướng vĩ mô: $EMA 50$ xấp xỉ hoặc lớn hơn $EMA 200$ trên khung H4 (code cho phép sai lệch tối đa khoảng 0.2%).
 * SHORT:
   * Giá đóng cửa nến H4 thủng đáy 55 nến H4 trước đó.
-  * Xác nhận xu hướng vĩ mô: $EMA 50 \le EMA 200$ trên khung H4.
+  * Xác nhận xu hướng vĩ mô: $EMA 50$ xấp xỉ hoặc nhỏ hơn $EMA 200$ trên khung H4 (code cho phép sai lệch tối đa khoảng 0.2%).
 
 ### 6.2. Quản trị Rủi ro & Thoát lệnh Chuẩn Turtle
 * Stop Loss khởi đầu: $1.8 \times ATR(14)$ khung H4 (đủ rộng để hấp thụ rung lắc).
