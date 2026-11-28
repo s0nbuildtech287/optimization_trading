@@ -113,7 +113,7 @@ async function initPaperTradeTables() {
         ('acc_futures_reversion', 'Bot 2: Bollinger Reversion', 'FUTURES', 100.00, 100.00, 100.00, 100.00, 2.00, 3, ARRAY['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'PAXGUSDT']),
         ('acc_futures_breakout', 'Bot 3: Breakout Momentum', 'FUTURES', 100.00, 100.00, 100.00, 100.00, 2.00, 3, ARRAY['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'PAXGUSDT', 'DOGEUSDT', 'NEARUSDT', 'AVAXUSDT']),
         ('acc_futures_h4_trend', 'Bot 4: H4 Trend Sniper', 'FUTURES', 100.00, 100.00, 100.00, 100.00, 2.00, 3, ARRAY['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'NEARUSDT', 'AVAXUSDT']),
-        ('acc_futures_ttm_squeeze', 'acc_futures_h4_breakout', 'Bot 5: TTM Squeeze Breakout', 'FUTURES', 100.00, 100.00, 100.00, 100.00, 2.00, 3, ARRAY['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'DOGEUSDT', 'NEARUSDT', 'AVAXUSDT', 'XRPUSDT']),
+        ('acc_futures_ttm_squeeze', 'Bot 5: TTM Squeeze Breakout', 'FUTURES', 100.00, 100.00, 100.00, 100.00, 2.00, 3, ARRAY['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'DOGEUSDT', 'NEARUSDT', 'AVAXUSDT', 'XRPUSDT']),
         ('acc_futures_h4_breakout', 'Bot 6: H4 Trend Breakout', 'FUTURES', 100.00, 100.00, 100.00, 100.00, 2.00, 3, ARRAY['BTCUSDT', 'ETHUSDT']),
         ('acc_binance_spot', 'Binance Spot Paper (DCA)', 'SPOT', 100.00, 100.00, 100.00, 100.00, 25.00, 1, ARRAY['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'PAXGUSDT'])
       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;
@@ -386,7 +386,7 @@ async function getDailyPnLSummary({ accountId = null, month = null }) {
   let paramIdx = 1;
 
   if (accountId === 'FUTURES_ALL') {
-    accountFilter = `WHERE account_id IN ('acc_binance_futures', 'acc_futures_reversion', 'acc_futures_breakout', 'acc_futures_h4_trend', 'acc_futures_ttm_squeeze')`;
+    accountFilter = `WHERE account_id IN ('acc_binance_futures', 'acc_futures_reversion', 'acc_futures_breakout', 'acc_futures_h4_trend', 'acc_futures_ttm_squeeze', 'acc_futures_h4_breakout')`;
   } else if (accountId === 'SPOT' || accountId === 'acc_binance_spot') {
     accountFilter = `WHERE account_id = 'acc_binance_spot'`;
   } else if (accountId && accountId !== 'ALL') {
