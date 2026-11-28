@@ -189,7 +189,8 @@ class PaperTradeEngine {
           // Khóa thêm 0.05% để bảo toàn phí giao dịch sàn
           // Riêng Bot 4 (H4 Turtle) không áp dụng dời BE sớm để tránh bị quét văng khỏi sóng dài
           const isH4Bot = bot.id === 'acc_futures_h4_trend' || bot.id === 'acc_futures_h4_breakout';
-          const posRisk = (pos.margin && leverage > 0) ? (Math.abs(entryPrice - stopLoss) * quantity) : 2.0;
+          const posLev = parseFloat(pos.leverage || 5);
+          const posRisk = (margin > 0 && posLev > 0 && stopLoss > 0) ? (Math.abs(entryPrice - stopLoss) * quantity) : 2.0;
           const beThreshold = Math.max(2.80, posRisk * 1.4); // 1.4R theo quy mô rủi ro thực tế
           if (!isH4Bot && !isBreakeven && pnl >= beThreshold) {
             const lockedSl = pos.side === 'LONG' ? entryPrice * 1.0005 : entryPrice * 0.9995;
