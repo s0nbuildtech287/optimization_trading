@@ -243,9 +243,9 @@ Tất cả các bot trên hệ thống đều tuân thủ các quy tắc bảo v
    * Đảm bảo nếu chạm SL thì tài khoản chỉ mất đúng 2% vốn hiện tại (~$2.00 với vốn $100). Khi chạm TP 2R ăn trọn vẹn $4.00 (hoặc 4% vốn), TP 2.5R ăn $5.00.
 2. Vận hành Độc lập Từng Bot:
    * Toàn bộ 6 bot Futures hoạt động hoàn toàn độc lập, không bị khóa chéo hay giới hạn 2 vị thế cùng chiều trên toàn hệ thống.
-3. Cơ chế Smart Cooldown:
-   * Sau khi một coin dính Stop Loss lần 1, bot vẫn cho phép vào lại ngay nếu có nến xác nhận đảo chiều mạnh mẽ (bắt nhịp rút chân).
-   * Chỉ khi dính Stop Loss 2 lần liên tiếp trên cùng 1 coin, bot mới kích hoạt Smart Cooldown 45 phút để cách ly coin đó, chống bẫy quét râu kép.
+3. Cơ chế Cooldown 60 phút:
+   * Sau khi một coin dính Stop Loss, bot lập tức kích hoạt Cooldown 60 phút (1 tiếng - tương đương 4 cây nến 15m) để cách ly coin đó, cho thị trường thời gian định hình xu hướng nến H1 và chống bẫy quét râu kép / cưa chân bàn.
+   * Cơ chế Cooldown được kiểm tra kết hợp giữa RAM và Database (bảng `paper_orders`), đảm bảo ngay cả khi server reboot thì bot vẫn bảo toàn mốc thời gian đếm ngược.
 4. Phanh Ngắt Mạch Tự động (Circuit Breaker):
    * Nếu tài khoản của bất kỳ bot nào chạm ngưỡng sụt giảm vốn Max Drawdown $\ge 15\%$, hệ thống sẽ lập tức kích hoạt chế độ TẠM DỪNG MỞ LỆNH đối với bot đó để bảo toàn vốn và chờ rà soát.
 5. Cơ chế Kéo dời Hòa vốn (Breakeven Trailing):

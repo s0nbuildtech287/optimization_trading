@@ -105,8 +105,8 @@ exports.FUTURES_RISK = Object.freeze({
   RISK_PCT_PER_TRADE: 0.02,
   MIN_NOTIONAL: 10.0,
   MIN_FREE_MARGIN_RESERVE: 3.0,
-  CONSECUTIVE_SL_TRIGGER: 2, // Chỉ kích hoạt Cooldown sau 2 lần dính SL liên tiếp trên cùng 1 coin
-  SL_COOLDOWN_MS: 45 * 60 * 1000 // 45 phút nghỉ sau 2 lần SL liên tiếp
+  CONSECUTIVE_SL_TRIGGER: 1, // Kích hoạt Cooldown ngay sau 1 lần dính SL trên cùng 1 coin
+  SL_COOLDOWN_MS: 60 * 60 * 1000 // 60 phút (1 tiếng) nghỉ sau khi dính SL
 });
 
 exports.MT5 = Object.freeze({

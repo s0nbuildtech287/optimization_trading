@@ -347,20 +347,18 @@ class PaperTradeEngine {
 
     await paperTradeDao.deletePosition(pos.id);
 
-    // Smart Cooldown: Chỉ kích hoạt thời gian nghỉ khi dính Stop Loss 2 lần liên tiếp trên cùng 1 coin
+    // Cooldown 60 phút: Kích hoạt thời gian nghỉ ngay sau khi dính Stop Loss trên cùng 1 coin
     const cdKey = `${targetAccId}_${pos.symbol}`;
     if (exitReason === 'STOP_LOSS') {
       const prevCount = this.consecutiveSlCounts[cdKey] || 0;
       const newCount = prevCount + 1;
       this.consecutiveSlCounts[cdKey] = newCount;
 
-      const trigger = (FUTURES_RISK && FUTURES_RISK.CONSECUTIVE_SL_TRIGGER) || 2;
+      const trigger = (FUTURES_RISK && FUTURES_RISK.CONSECUTIVE_SL_TRIGGER) || 1;
       if (newCount >= trigger) {
-        const cdTime = (FUTURES_RISK && FUTURES_RISK.SL_COOLDOWN_MS) || (45 * 60 * 1000);
+        const cdTime = (FUTURES_RISK && FUTURES_RISK.SL_COOLDOWN_MS) || (60 * 60 * 1000);
         this.slCooldowns[cdKey] = Date.now() + cdTime;
-        console.log(`[PaperEngine] Kích hoạt Smart Cooldown ${Math.round(cdTime / 60000)} phút cho ${pos.symbol} [${targetAccId}] sau ${newCount} lần SL liên tiếp.`);
-      } else {
-        console.log(`[PaperEngine] ${pos.symbol} [${targetAccId}] dính SL lần ${newCount}/${trigger} — Chưa kích hoạt Cooldown, vẫn cho phép bắt nhịp rút chân.`);
+        console.log(`[PaperEngine] Kích hoạt Cooldown ${Math.round(cdTime / 60000)} phút cho ${pos.symbol} [${targetAccId}] sau khi dính SL.`);
       }
     } else if (exitReason === 'TAKE_PROFIT' || exitReason === 'BREAKEVEN' || netPnl > 0) {
       // Khi chốt lời hoặc hòa vốn, reset lại chuỗi thua liên tiếp
@@ -518,11 +516,23 @@ class PaperTradeEngine {
   const tracked = account.tracked_symbols || ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'PAXGUSDT'];
   if (!tracked.includes(symbol)) return;
 
-  // 0. KIỂM TRA SMART COOLDOWN: Nghỉ 45 phút nếu dính 2 lần SL liên tiếp trên cùng 1 coin
+  // 0. KIỂM TRA COOLDOWN: Nghỉ 60 phút nếu dính SL trên cùng 1 coin (kiểm tra RAM + DB)
   const cdKey = `${bot.id}_${symbol}`;
-  if (this.slCooldowns[cdKey] && Date.now() < this.slCooldowns[cdKey]) {
-    const remainMins = Math.ceil((this.slCooldowns[cdKey] - Date.now()) / (60 * 1000));
-    console.log(`[PaperEngine-${bot.id}] Bỏ qua ${symbol}: Đang trong Smart Cooldown sau 2 lần SL liên tiếp (còn ${remainMins} phút).`);
+  const now = Date.now();
+  let cdExpire = this.slCooldowns[cdKey];
+
+  if (!cdExpire) {
+    const lastSlTime = await paperTradeDao.getLastSlTime(bot.id, symbol);
+    const cdMs = (FUTURES_RISK && FUTURES_RISK.SL_COOLDOWN_MS) || (60 * 60 * 1000);
+    if (lastSlTime && (now - lastSlTime < cdMs)) {
+      cdExpire = lastSlTime + cdMs;
+      this.slCooldowns[cdKey] = cdExpire;
+    }
+  }
+
+  if (cdExpire && now < cdExpire) {
+    const remainMins = Math.ceil((cdExpire - now) / (60 * 1000));
+    console.log(`[PaperEngine-${bot.id}] Bỏ qua ${symbol}: Đang trong Cooldown sau khi dính SL (còn ${remainMins} phút).`);
     return;
   }
 
@@ -900,6 +910,7 @@ resolveAccountId(mode, botId = null) {
   const account = await paperTradeDao.updateAccount(accId, {
     is_bot_active: isActive
   });
+
   const botName = this.futuresBots.find((b) => b.id === accId)?.name || mode.toUpperCase();
   await paperTradeDao.createLog(
     accId,
@@ -943,6 +954,13 @@ resolveAccountId(mode, botId = null) {
     riskPerTrade || defaultRisk,
     leverage || defaultLev
   );
+  for (const k of Object.keys(this.slCooldowns)) {
+    if (k.startsWith(`${accId}_`)) delete this.slCooldowns[k];
+  }
+  for (const k of Object.keys(this.consecutiveSlCounts)) {
+    if (k.startsWith(`${accId}_`)) delete this.consecutiveSlCounts[k];
+  }
+
   const botName = this.futuresBots.find((b) => b.id === accId)?.name || mode.toUpperCase();
   await paperTradeDao.createLog(
     accId,
@@ -971,6 +989,7 @@ resolveAccountId(mode, botId = null) {
   }
 
   const account = await paperTradeDao.updateAccount(accId, updates);
+
   const botName = this.futuresBots.find((b) => b.id === accId)?.name || mode.toUpperCase();
   await paperTradeDao.createLog(
     accId,

@@ -276,6 +276,21 @@ async function getOrderHistory(accountId = 'acc_binance_futures', limit = 50) {
   return res.rows;
 }
 
+async function getLastSlTime(accountId, symbol) {
+  try {
+    const res = await pool.query(
+      `SELECT closed_at FROM paper_orders 
+       WHERE account_id = $1 AND symbol = $2 AND exit_reason = 'STOP_LOSS' 
+       ORDER BY closed_at DESC LIMIT 1;`,
+      [accountId, symbol]
+    );
+    return res.rows.length > 0 ? new Date(res.rows[0].closed_at).getTime() : null;
+  } catch (err) {
+    console.error(`[paperTradeDao] getLastSlTime error: ${err.message}`);
+    return null;
+  }
+}
+
 async function createEquitySnapshot(accountId, balance, equity, drawdownPct) {
   const res = await pool.query(
     `INSERT INTO paper_equity_snapshots (account_id, balance, equity, drawdown_pct)
@@ -457,6 +472,7 @@ module.exports = {
   removeTrackedSymbol,
   createOrder,
   getOrderHistory,
+  getLastSlTime,
   createEquitySnapshot,
   getEquityHistory,
   createLog,
