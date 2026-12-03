@@ -1,4 +1,5 @@
 const axios = require('axios');
+const WebSocket = require('ws');
 const cfdPaperDao = require('../dao/cfdPaperDao');
 const cfdStrategyService = require('./cfdStrategyService');
 
@@ -7,16 +8,74 @@ const SL_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes cooldown after SL
 const MAX_SINGLE_SL_USD = 12.0; // Max $12 risk per 0.01 lot trade on $200 account
 const MIN_FREE_MARGIN_USD = 30.0;
 
+const YAHOO_TO_SYMBOL = {
+  'GC=F': 'XAUUSD',
+  'EURUSD=X': 'EURUSD',
+  'GBPUSD=X': 'GBPUSD',
+  'JPY=X': 'USDJPY',
+  'CL=F': 'USOIL',
+  'ES=F': 'US500'
+};
+
+function decodeYahooTick(base64Str) {
+  try {
+    const buf = Buffer.from(base64Str, 'base64');
+    let pos = 0;
+    const out = {};
+    const readVarint = () => {
+      let res = 0n;
+      let shift = 0n;
+      while (pos < buf.length) {
+        const b = BigInt(buf[pos++]);
+        res |= (b & 0x7fn) << shift;
+        if ((b & 0x80n) === 0n) break;
+        shift += 7n;
+      }
+      return res;
+    };
+    while (pos < buf.length) {
+      const tag = Number(readVarint());
+      const field = tag >> 3;
+      const wire = tag & 7;
+      if (wire === 0) {
+        const v = readVarint();
+        if (field === 3) out.time = Number((v >> 1n) ^ -(v & 1n));
+      } else if (wire === 1) {
+        pos += 8;
+      } else if (wire === 2) {
+        const len = Number(readVarint());
+        const str = buf.slice(pos, pos + len).toString('utf8');
+        if (field === 1) out.id = str;
+        pos += len;
+      } else if (wire === 5) {
+        const f = buf.readFloatLE(pos);
+        if (field === 2) out.price = f;
+        if (field === 8) out.changePercent = f;
+        pos += 4;
+      } else {
+        break;
+      }
+    }
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
 class CfdPaperEngine {
   constructor() {
     this.accountId = cfdPaperDao.DEFAULT_ACCOUNT_ID;
     this.candleCache = {}; // { `${symbol}_${tf}`: { candles, fetchedAt, prevClose } }
-    this.latestPrices = {}; // { symbol: { price, changePct, updatedAt } }
+    this.latestPrices = {}; // { symbol: { price, bid, ask, spotBid, spotAsk, changePct, updatedAt, source } }
     this.lastProcessedCandleTime = {}; // { `${symbol}_${tf}`: unixSeconds }
     this.slCooldowns = {}; // { symbol: expireMs }
     this.pollTimer = null;
+    this.fastTickTimer = null;
     this.snapshotTimer = null;
+    this.yahooWs = null;
+    this.wsReconnectTimer = null;
     this.isPolling = false;
+    this.isRiskUpdating = false;
   }
 
   async init() {
@@ -28,12 +87,21 @@ class CfdPaperEngine {
       console.warn('[CfdEngine] Initial poll warning:', err.message);
     });
 
-    // Poll every 45 seconds for live prices, SL/TP, and closed candles
+    // Real-time tick stream via Yahoo Finance WebSocket
+    this.connectYahooWs();
+
+    // Fast real-time BBO & futures quote refresh every 3 seconds (Swissquote + fast SL/TP check)
+    this.fastTickTimer = setInterval(() => {
+      this.pollFastRealTimeQuotes().catch(() => {});
+    }, 3000);
+    if (this.fastTickTimer.unref) this.fastTickTimer.unref();
+
+    // Full candle & strategy poll every 30 seconds
     this.pollTimer = setInterval(() => {
       this.pollMarketAndRun().catch((err) => {
         console.warn('[CfdEngine] Poll error:', err.message);
       });
-    }, 45 * 1000);
+    }, 30 * 1000);
     if (this.pollTimer.unref) this.pollTimer.unref();
 
     // Save equity snapshot every 15 minutes
@@ -42,7 +110,127 @@ class CfdPaperEngine {
     }, 15 * 60 * 1000);
     if (this.snapshotTimer.unref) this.snapshotTimer.unref();
 
-    console.log('[CfdEngine] Exness CFD Paper Engine started.');
+    console.log('[CfdEngine] Exness CFD Paper Engine started (Real-time WS + Swissquote BBO).');
+  }
+
+  connectYahooWs() {
+    try {
+      if (this.yahooWs) {
+        try { this.yahooWs.terminate(); } catch (e) {}
+      }
+      const ws = new WebSocket('wss://streamer.finance.yahoo.com/');
+      this.yahooWs = ws;
+
+      ws.on('open', () => {
+        console.log('[CfdEngine] Yahoo Real-time WebSocket connected.');
+        ws.send(JSON.stringify({ subscribe: Object.keys(YAHOO_TO_SYMBOL) }));
+      });
+
+      ws.on('message', (raw) => {
+        const tick = decodeYahooTick(raw.toString());
+        if (!tick.id || !Number.isFinite(tick.price) || tick.price <= 0) return;
+        const sym = YAHOO_TO_SYMBOL[tick.id];
+        if (!sym) return;
+        this.applyLiveTick(sym, tick.price, tick.changePercent, 'YAHOO_WS');
+      });
+
+      ws.on('close', () => {
+        if (this.wsReconnectTimer) clearTimeout(this.wsReconnectTimer);
+        this.wsReconnectTimer = setTimeout(() => this.connectYahooWs(), 5000);
+        if (this.wsReconnectTimer.unref) this.wsReconnectTimer.unref();
+      });
+
+      ws.on('error', () => {
+        // handled on close
+      });
+    } catch (err) {
+      console.warn('[CfdEngine] Yahoo WS init error:', err.message);
+    }
+  }
+
+  applyLiveTick(symbol, rawPrice, changePct = null, source = 'LIVE', bid = null, ask = null) {
+    const spec = cfdStrategyService.getInstrumentSpec(symbol);
+    const price = cfdStrategyService.roundPrice(rawPrice, symbol);
+    const prev = this.latestPrices[symbol] || {};
+    const computedBid = bid !== null ? cfdStrategyService.roundPrice(bid, symbol) : cfdStrategyService.roundPrice(price - spec.spread / 2, symbol);
+    const computedAsk = ask !== null ? cfdStrategyService.roundPrice(ask, symbol) : cfdStrategyService.roundPrice(price + spec.spread / 2, symbol);
+
+    this.latestPrices[symbol] = {
+      ...prev,
+      price,
+      bid: computedBid,
+      ask: computedAsk,
+      changePct: Number.isFinite(Number(changePct)) ? Number(Number(changePct).toFixed(2)) : (prev.changePct ?? 0),
+      updatedAt: new Date().toISOString(),
+      source
+    };
+
+    // Update the latest candle bar in cache so charts breathe live
+    for (const tf of ['15m', '1h', '4h']) {
+      const cached = this.candleCache[`${symbol}_${tf}`];
+      if (cached && cached.candles && cached.candles.length > 0) {
+        const last = cached.candles[cached.candles.length - 1];
+        last.close = price;
+        if (price > last.high) last.high = price;
+        if (price < last.low) last.low = price;
+      }
+    }
+  }
+
+  async pollFastRealTimeQuotes() {
+    // 1. Swissquote interbank live Bid/Ask for FX pairs + XAU Spot reference
+    const pairs = [
+      ['EURUSD', 'EUR', 'USD', false],
+      ['GBPUSD', 'GBP', 'USD', false],
+      ['USDJPY', 'USD', 'JPY', false],
+      ['XAUUSD', 'XAU', 'USD', true]
+    ];
+    await Promise.all(
+      pairs.map(async ([sym, b, q, spotOnly]) => {
+        try {
+          const r = await axios.get(
+            `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${b}/${q}`,
+            { timeout: 2500 }
+          );
+          const top = r.data?.[0]?.spreadProfilePrices?.[0];
+          if (top && Number.isFinite(Number(top.bid)) && Number.isFinite(Number(top.ask))) {
+            const bid = Number(top.bid);
+            const ask = Number(top.ask);
+            const mid = (bid + ask) / 2;
+            if (spotOnly) {
+              // Keep GC=F candle price consistent while exposing live Exness-like Spot Bid/Ask
+              const prev = this.latestPrices[sym] || {};
+              this.latestPrices[sym] = {
+                ...prev,
+                spotBid: cfdStrategyService.roundPrice(bid, sym),
+                spotAsk: cfdStrategyService.roundPrice(ask, sym),
+                updatedAt: new Date().toISOString()
+              };
+            } else {
+              this.applyLiveTick(sym, mid, null, 'SWISSQUOTE', bid, ask);
+            }
+          }
+        } catch (e) {
+          // ignore transient blip
+        }
+      })
+    );
+
+    // 2. Live PnL & SL/TP check if positions exist
+    if (!this.isRiskUpdating) {
+      this.isRiskUpdating = true;
+      try {
+        const account = await cfdPaperDao.getAccount(this.accountId);
+        if (account) {
+          const openPos = await cfdPaperDao.getOpenPositions(this.accountId);
+          if (openPos.length > 0) {
+            await this.updateOpenPositionsAndRisk(account);
+          }
+        }
+      } finally {
+        this.isRiskUpdating = false;
+      }
+    }
   }
 
   async fetchYahooCandles(symbol, timeframe = '15m') {
@@ -766,6 +954,30 @@ class CfdPaperEngine {
     this.slCooldowns = {};
     this.lastProcessedCandleTime = {};
     return cfdPaperDao.resetAccount(this.accountId, initialBalance, lotSize, leverage);
+  }
+
+  async getLiveTicks(symbol = 'XAUUSD', timeframe = '15m') {
+    const cleanSym = cfdStrategyService.CFD_INSTRUMENTS[symbol] ? symbol : 'XAUUSD';
+    const cleanTf = ['15m', '1h', '4h'].includes(timeframe) ? timeframe : '15m';
+    const cached = this.candleCache[`${cleanSym}_${cleanTf}`];
+    const lastBar = cached?.candles?.length ? cached.candles[cached.candles.length - 1] : null;
+    const [account, positions] = await Promise.all([
+      cfdPaperDao.getAccount(this.accountId),
+      cfdPaperDao.getOpenPositions(this.accountId)
+    ]);
+    return {
+      prices: this.latestPrices,
+      lastBar,
+      account: account
+        ? {
+            balance: account.balance,
+            equity: account.equity,
+            unrealized_pnl: account.unrealized_pnl,
+            realized_pnl: account.realized_pnl
+          }
+        : null,
+      positions
+    };
   }
 }
 

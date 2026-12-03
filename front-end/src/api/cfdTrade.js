@@ -13,6 +13,13 @@ export async function getCfdChart(symbol = 'XAUUSD', timeframe = '15m', strategy
   return res.json();
 }
 
+export async function getCfdTicks(symbol = 'XAUUSD', timeframe = '15m') {
+  const url = `/api/cfd-trade/ticks?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}`;
+  const res = await authFetch(url);
+  if (!res.ok) throw new Error('Không thể tải giá real-time');
+  return res.json();
+}
+
 export async function toggleCfdBot(isActive) {
   const res = await authFetch('/api/cfd-trade/toggle', {
     method: 'POST',

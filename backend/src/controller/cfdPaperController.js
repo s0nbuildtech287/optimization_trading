@@ -75,9 +75,20 @@ async function resetAccount(req, res) {
   }
 }
 
+async function getTicks(req, res) {
+  try {
+    const { symbol = 'XAUUSD', timeframe = '15m' } = req.query;
+    const data = await cfdPaperEngine.getLiveTicks(symbol, timeframe);
+    return res.status(200).json({ success: true, data });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+}
+
 module.exports = {
   getDashboard,
   getChart,
+  getTicks,
   toggleBot,
   updateSettings,
   openManualOrder,

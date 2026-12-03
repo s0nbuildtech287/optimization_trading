@@ -15,7 +15,6 @@ import {
   TableRow,
   CircularProgress,
   Alert,
-  IconButton,
   Tooltip,
   Divider,
   Stack,
@@ -23,6 +22,9 @@ import {
   Tabs,
   Tab,
   ButtonGroup,
+  Accordion,
+  AccordionSummary,
+  AccordionDetails,
   Dialog,
   DialogTitle,
   DialogContent,
@@ -32,17 +34,15 @@ import {
   alpha
 } from '@mui/material';
 import {
-  ReloadOutlined,
   RiseOutlined,
   FallOutlined,
-  ThunderboltOutlined,
-  DollarCircleOutlined,
-  SafetyCertificateOutlined,
-  TrophyOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
   LineChartOutlined,
+  BookOutlined,
+  HistoryOutlined,
   DeleteOutlined,
+  DownOutlined,
   InfoCircleOutlined
 } from '@ant-design/icons';
 import {
@@ -64,9 +64,11 @@ import {
 } from 'recharts';
 
 import MainCard from 'components/MainCard';
+import CfdAcademyTab from './CfdAcademyTab';
 import {
   getCfdDashboard,
   getCfdChart,
+  getCfdTicks,
   toggleCfdBot,
   updateCfdSettings,
   openCfdManualOrder,
@@ -97,28 +99,61 @@ function fmtTimeVN(ts) {
   });
 }
 
+/**
+ * Plain-Vietnamese interactive candle translator for beginners hovering any bar
+ */
+function describeCandleForBeginner(bar) {
+  if (!bar) return null;
+  const { open, high, low, close } = bar;
+  const range = high - low;
+  const body = Math.abs(close - open);
+  const upperWick = high - Math.max(open, close);
+  const lowerWick = Math.min(open, close) - low;
+  const isGreen = close >= open;
+
+  if (range <= 0) return 'Nến phẳng (biến động rất nhỏ).';
+  const bodyRatio = body / range;
+  if (bodyRatio < 0.15) {
+    return 'Nến Doji (Giằng co) — Phe mua và phe bán cân bằng, thị trường đang do dự chọn hướng.';
+  }
+  if (lowerWick >= range * 0.52 && bodyRatio <= 0.35) {
+    return 'Nến Rút chân dưới (Pin Bar tăng) — Giá từng bị đạp mạnh xuống dưới nhưng lực mua kéo bật lên lại.';
+  }
+  if (upperWick >= range * 0.52 && bodyRatio <= 0.35) {
+    return 'Nến Rút râu trên (Pin Bar giảm) — Giá cố đẩy lên cao nhưng bị phe bán xả ngược xuống.';
+  }
+  if (bodyRatio >= 0.65) {
+    return isGreen
+      ? 'Nến Xanh thân đặc (Tăng mạnh) — Phe mua áp đảo rõ rệt trong cây nến này.'
+      : 'Nến Đỏ thân đặc (Giảm mạnh) — Phe bán áp đảo rõ rệt trong cây nến này.';
+  }
+  return isGreen
+    ? 'Nến Tăng vừa — Phe mua nhỉnh hơn một chút.'
+    : 'Nến Giảm vừa — Phe bán nhỉnh hơn một chút.';
+}
+
 export default function CfdTradingPage() {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
 
+  // 3 clean top-level tabs: 0 = Practice Chart, 1 = Academy (From Zero), 2 = Journal & Stats
+  const [mainTab, setMainTab] = useState(0);
+
   const [loading, setLoading] = useState(true);
   const [dashboard, setDashboard] = useState(null);
+  const [livePrices, setLivePrices] = useState({});
   const [selectedSymbol, setSelectedSymbol] = useState('XAUUSD');
   const [chartTimeframe, setChartTimeframe] = useState('15m');
-  const [strategyFilter, setStrategyFilter] = useState('ALL');
   const [chartData, setChartData] = useState(null);
   const [chartLoading, setChartLoading] = useState(false);
 
-  // Indicator visibility toggles
+  // Simple 3 visual toggles for beginners
   const [showEma, setShowEma] = useState(true);
-  const [showBB, setShowBB] = useState(false);
   const [showSR, setShowSR] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
 
-  // Selected signal marker to inspect on chart
   const [selectedMarker, setSelectedMarker] = useState(null);
-  const [crosshair, setCrosshair] = useState(null);
-  const [bottomTab, setBottomTab] = useState(0);
+  const [hoveredCandle, setHoveredCandle] = useState(null);
 
   // Action states
   const [toggling, setToggling] = useState(false);
@@ -151,10 +186,10 @@ export default function CfdTradingPage() {
     }
   }, []);
 
-  const fetchChartData = useCallback(async (sym, tf, strat, silent = false) => {
+  const fetchChartData = useCallback(async (sym, tf, silent = false) => {
     try {
       if (!silent) setChartLoading(true);
-      const res = await getCfdChart(sym, tf, strat);
+      const res = await getCfdChart(sym, tf, 'ALL');
       if (res.success && res.data) {
         setChartData(res.data);
         setSelectedMarker(null);
@@ -168,25 +203,75 @@ export default function CfdTradingPage() {
     }
   }, []);
 
+  // Initial & slow full refresh (every 30s)
   useEffect(() => {
     fetchDashboard(true);
-    const timer = setInterval(() => fetchDashboard(false), 15000);
+    const timer = setInterval(() => fetchDashboard(false), 30000);
     return () => clearInterval(timer);
   }, [fetchDashboard]);
 
+  // Chart candles & indicators fetch when symbol/timeframe changes
   useEffect(() => {
-    fetchChartData(selectedSymbol, chartTimeframe, strategyFilter, false);
+    fetchChartData(selectedSymbol, chartTimeframe, false);
     const chartTimer = setInterval(() => {
-      fetchChartData(selectedSymbol, chartTimeframe, strategyFilter, true);
+      fetchChartData(selectedSymbol, chartTimeframe, true);
     }, 30000);
     return () => clearInterval(chartTimer);
-  }, [selectedSymbol, chartTimeframe, strategyFilter, fetchChartData]);
+  }, [selectedSymbol, chartTimeframe, fetchChartData]);
 
-  // Build & update interactive candlestick chart
+  // REAL-TIME 2.5s tick stream: updates live price pills, live open PnL, AND live last candle on chart!
   useEffect(() => {
-    if (!chartContainerRef.current || !chartData || !chartData.candles || chartData.candles.length === 0) {
-      return;
+    const tickTimer = setInterval(async () => {
+      try {
+        const res = await getCfdTicks(selectedSymbol, chartTimeframe);
+        if (!res.success || !res.data) return;
+        const { prices, lastBar, account, positions } = res.data;
+        if (prices) setLivePrices(prices);
+        if (lastBar && candleSeriesRef.current) {
+          try {
+            candleSeriesRef.current.update({
+              time: lastBar.time,
+              open: lastBar.open,
+              high: lastBar.high,
+              low: lastBar.low,
+              close: lastBar.close
+            });
+          } catch (e) {
+            // ignore out-of-order candle edge case
+          }
+        }
+        if (account || positions) {
+          setDashboard((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              account: account ? { ...prev.account, ...account } : prev.account,
+              positions: positions || prev.positions
+            };
+          });
+        }
+      } catch (e) {
+        // ignore transient tick error
+      }
+    }, 2500);
+    return () => clearInterval(tickTimer);
+  }, [selectedSymbol, chartTimeframe]);
+
+  // Destroy chart cleanly when switching away from Tab 0 so it mounts fresh on return
+  useEffect(() => {
+    if (mainTab !== 0 && chartRef.current) {
+      chartRef.current._ro?.disconnect();
+      chartRef.current.remove();
+      chartRef.current = null;
+      candleSeriesRef.current = null;
+      markersPluginRef.current = null;
     }
+  }, [mainTab]);
+
+  // Render & update lightweight-charts when on Tab 0
+  useEffect(() => {
+    if (mainTab !== 0) return;
+    if (!chartContainerRef.current || !chartData || !chartData.candles || chartData.candles.length === 0) return;
 
     const bgColor = isDark ? '#0f141c' : '#ffffff';
     const textColor = isDark ? '#cbd5e1' : '#334155';
@@ -195,11 +280,10 @@ export default function CfdTradingPage() {
     const downColor = '#ef4444';
     const decimals = chartData.spec?.decimals ?? 2;
 
-    // Recreate cleanly if container exists without chart
     if (!chartRef.current) {
       const chart = createChart(chartContainerRef.current, {
         width: chartContainerRef.current.clientWidth || 720,
-        height: 430,
+        height: 440,
         layout: { background: { color: bgColor }, textColor },
         grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
         crosshair: { mode: CrosshairMode.Normal },
@@ -219,31 +303,28 @@ export default function CfdTradingPage() {
         priceFormat: { type: 'price', precision: decimals, minMove: Math.pow(10, -decimals) }
       });
 
-      const ema21 = chart.addSeries(LineSeries, { color: '#f59e0b', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
-      const ema50 = chart.addSeries(LineSeries, { color: '#a855f7', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
-      const ema200 = chart.addSeries(LineSeries, { color: '#06b6d4', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
-      const bbUpper = chart.addSeries(LineSeries, { color: '#3b82f6', lineWidth: 1, lineStyle: LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false });
-      const bbMid = chart.addSeries(LineSeries, { color: '#60a5fa66', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
-      const bbLower = chart.addSeries(LineSeries, { color: '#3b82f6', lineWidth: 1, lineStyle: LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false });
+      const ema21 = chart.addSeries(LineSeries, { color: '#f59e0b', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
+      const ema50 = chart.addSeries(LineSeries, { color: '#a855f7', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
 
       chartRef.current = chart;
       candleSeriesRef.current = candleSeries;
-      overlayRefs.current = { ema21, ema50, ema200, bbUpper, bbMid, bbLower };
+      overlayRefs.current = { ema21, ema50 };
       markersPluginRef.current = createSeriesMarkers(candleSeries, []);
 
       chart.subscribeCrosshairMove((param) => {
         if (!param.time || !param.seriesData?.size) {
-          setCrosshair(null);
+          setHoveredCandle(null);
           return;
         }
         const bar = param.seriesData.get(candleSeries);
         if (bar) {
-          setCrosshair({
+          setHoveredCandle({
             time: fmtTimeVN(param.time),
             open: bar.open,
             high: bar.high,
             low: bar.low,
-            close: bar.close
+            close: bar.close,
+            desc: describeCandleForBeginner(bar)
           });
         }
       });
@@ -270,52 +351,47 @@ export default function CfdTradingPage() {
     });
 
     candleSeries.setData(chartData.candles);
-
-    // Toggle indicator overlays
     ov.ema21.setData(showEma ? (chartData.overlays?.ema21 || []) : []);
     ov.ema50.setData(showEma ? (chartData.overlays?.ema50 || []) : []);
-    ov.ema200.setData(showEma ? (chartData.overlays?.ema200 || []) : []);
-    ov.bbUpper.setData(showBB ? (chartData.overlays?.bbUpper || []) : []);
-    ov.bbMid.setData(showBB ? (chartData.overlays?.bbMiddle || []) : []);
-    ov.bbLower.setData(showBB ? (chartData.overlays?.bbLower || []) : []);
 
-    // Clear old price lines (S/R & Entry/SL/TP)
+    // Clear old price lines
     for (const pl of priceLineRefs.current) {
       try {
         candleSeries.removePriceLine(pl);
-      } catch (e) {
-        // ignore
-      }
+      } catch (e) {}
     }
     priceLineRefs.current = [];
 
-    // Draw Support / Resistance horizontal lines
     if (showSR) {
-      (chartData.overlays?.supportLevels || []).forEach((lv, idx) => {
-        const pl = candleSeries.createPriceLine({
-          price: Number(lv),
-          color: '#10b981',
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: `Hỗ trợ ${idx + 1}`
-        });
-        priceLineRefs.current.push(pl);
-      });
-      (chartData.overlays?.resistanceLevels || []).forEach((lv, idx) => {
-        const pl = candleSeries.createPriceLine({
-          price: Number(lv),
-          color: '#ef4444',
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: `Kháng cự ${idx + 1}`
-        });
-        priceLineRefs.current.push(pl);
-      });
+      const sup = chartData.overlays?.supportLevels?.[0];
+      const res = chartData.overlays?.resistanceLevels?.[0];
+      if (sup) {
+        priceLineRefs.current.push(
+          candleSeries.createPriceLine({
+            price: Number(sup),
+            color: '#10b981',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'Hỗ trợ (Sàn)'
+          })
+        );
+      }
+      if (res) {
+        priceLineRefs.current.push(
+          candleSeries.createPriceLine({
+            price: Number(res),
+            color: '#ef4444',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'Kháng cự (Trần)'
+          })
+        );
+      }
     }
 
-    // Draw open position Entry / SL / TP lines (or selected marker preview lines)
+    // Draw open position Entry/SL/TP or selected marker preview
     const activePos = chartData.openPosition;
     if (activePos) {
       priceLineRefs.current.push(
@@ -325,7 +401,7 @@ export default function CfdTradingPage() {
           lineWidth: 2,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
-          title: `ENTRY ${activePos.side} (${activePos.lot_size}L)`
+          title: `VÀO ${activePos.side}`
         }),
         candleSeries.createPriceLine({
           price: parseFloat(activePos.stop_loss),
@@ -333,7 +409,7 @@ export default function CfdTradingPage() {
           lineWidth: 2,
           lineStyle: LineStyle.Solid,
           axisLabelVisible: true,
-          title: activePos.is_breakeven_triggered ? 'SL (BE)' : 'STOP LOSS'
+          title: 'Cắt lỗ (SL)'
         }),
         candleSeries.createPriceLine({
           price: parseFloat(activePos.take_profit),
@@ -341,7 +417,7 @@ export default function CfdTradingPage() {
           lineWidth: 2,
           lineStyle: LineStyle.Solid,
           axisLabelVisible: true,
-          title: 'TAKE PROFIT'
+          title: 'Chốt lời (TP)'
         })
       );
     } else if (selectedMarker && selectedMarker.stopLoss && selectedMarker.takeProfit) {
@@ -373,39 +449,26 @@ export default function CfdTradingPage() {
       );
     }
 
-    // Plot BUY / SELL markers on candlesticks
+    // Markers
     if (markersPluginRef.current) {
       if (!showMarkers) {
         markersPluginRef.current.setMarkers([]);
       } else {
-        const rawMarkers = [];
-        (chartData.historicalMarkers || []).forEach((m) => {
-          rawMarkers.push({
-            time: m.time,
-            position: m.side === 'BUY' ? 'belowBar' : 'aboveBar',
-            color: m.side === 'BUY' ? '#10b981' : '#ef4444',
-            shape: m.side === 'BUY' ? 'arrowUp' : 'arrowDown',
-            text: `${m.side} (${m.shortName})`
-          });
-        });
-        (chartData.tradeMarkers || []).forEach((t) => {
-          rawMarkers.push({
-            time: t.time,
-            position: t.side === 'BUY' ? 'belowBar' : 'aboveBar',
-            color: '#f59e0b',
-            shape: 'circle',
-            text: `BOT ${t.side} (${t.realizedPnl >= 0 ? '+' : ''}$${t.realizedPnl.toFixed(1)})`
-          });
-        });
-        rawMarkers.sort((a, b) => a.time - b.time);
-        markersPluginRef.current.setMarkers(rawMarkers);
+        const markers = (chartData.historicalMarkers || []).map((m) => ({
+          time: m.time,
+          position: m.side === 'BUY' ? 'belowBar' : 'aboveBar',
+          color: m.side === 'BUY' ? '#10b981' : '#ef4444',
+          shape: m.side === 'BUY' ? 'arrowUp' : 'arrowDown',
+          text: m.side
+        }));
+        markers.sort((a, b) => a.time - b.time);
+        markersPluginRef.current.setMarkers(markers);
       }
     }
 
     chart.timeScale().fitContent();
-  }, [chartData, isDark, showEma, showBB, showSR, showMarkers, selectedMarker]);
+  }, [mainTab, chartData, isDark, showEma, showSR, showMarkers, selectedMarker]);
 
-  // Cleanup chart on unmount
   useEffect(() => {
     return () => {
       if (chartRef.current) {
@@ -425,7 +488,7 @@ export default function CfdTradingPage() {
       await toggleCfdBot(next);
       setSnackbar({
         open: true,
-        message: next ? 'Đã BẬT Exness CFD Auto Bot (0.01 Lot)!' : 'Đã TẮT Exness CFD Auto Bot.',
+        message: next ? 'Đã BẬT Bot tự động đánh mẫu (0.01 Lot).' : 'Đã TẮT Bot — anh hoàn toàn tự bấm tập tay.',
         severity: next ? 'success' : 'info'
       });
       await fetchDashboard(false);
@@ -444,18 +507,7 @@ export default function CfdTradingPage() {
       : [...current, strategyKey];
     try {
       await updateCfdSettings({ enabledStrategies: next });
-      setSnackbar({ open: true, message: 'Đã cập nhật danh sách chiến lược tự động.', severity: 'success' });
-      await fetchDashboard(false);
-    } catch (err) {
-      setSnackbar({ open: true, message: err.message, severity: 'error' });
-    }
-  };
-
-  const handleChangeAutoTf = async (tf) => {
-    try {
-      await updateCfdSettings({ activeTimeframe: tf });
-      setChartTimeframe(tf);
-      setSnackbar({ open: true, message: `Bot đã chuyển sang quét nến khung ${tf.toUpperCase()}.`, severity: 'success' });
+      setSnackbar({ open: true, message: 'Đã lưu chiến lược cho Bot.', severity: 'success' });
       await fetchDashboard(false);
     } catch (err) {
       setSnackbar({ open: true, message: err.message, severity: 'error' });
@@ -465,21 +517,21 @@ export default function CfdTradingPage() {
   const handleManualOrder = async (side) => {
     try {
       setOrdering(true);
-      const matchedEval = (chartData?.evaluations || []).find((e) => e.action === side);
-      const reason = matchedEval
-        ? `[Thủ công theo ${matchedEval.shortName}] ${matchedEval.summary}`
-        : `Vào lệnh luyện tập thủ công ${side} 0.01 Lot trên khung ${chartTimeframe.toUpperCase()} (SL/TP theo ATR 1:2).`;
+      const matched = (chartData?.evaluations || []).find((e) => e.action === side);
+      const reason = matched
+        ? `[Tập tay theo ${matched.shortName}] ${matched.summary}`
+        : `Tự bấm tập tay ${side} 0.01 Lot khung ${chartTimeframe.toUpperCase()} (SL/TP tự động tỷ lệ 1:2).`;
       await openCfdManualOrder({
         symbol: selectedSymbol,
         side,
         timeframe: chartTimeframe,
-        strategyKey: matchedEval ? matchedEval.strategyKey : 'MANUAL_DEMO',
+        strategyKey: matched ? matched.strategyKey : 'MANUAL_DEMO',
         entryReason: reason
       });
-      setSnackbar({ open: true, message: `Đã mở lệnh ${side} 0.01 Lot ${selectedSymbol}!`, severity: 'success' });
+      setSnackbar({ open: true, message: `Đã vào lệnh tập ${side} 0.01 Lot ${selectedSymbol}!`, severity: 'success' });
       await Promise.all([
         fetchDashboard(false),
-        fetchChartData(selectedSymbol, chartTimeframe, strategyFilter, true)
+        fetchChartData(selectedSymbol, chartTimeframe, true)
       ]);
     } catch (err) {
       setSnackbar({ open: true, message: err.message, severity: 'error' });
@@ -491,16 +543,16 @@ export default function CfdTradingPage() {
   const handleClosePosition = (pos) => {
     setConfirmDialog({
       open: true,
-      title: `Đóng lệnh ${pos.side} ${pos.symbol} (${pos.lot_size} Lot)?`,
-      content: `Tất toán vị thế tại giá thị trường hiện tại (${fmtPrice(pos.current_price, 5)}) với PnL ước tính ${fmtUsd(pos.unrealized_pnl)}.`,
+      title: `Đóng lệnh ${pos.side} ${pos.symbol}?`,
+      content: `Chốt lệnh 0.01 Lot tại giá hiện tại với lãi/lỗ tạm tính ${fmtUsd(pos.unrealized_pnl)}.`,
       onConfirm: async () => {
         try {
           setClosingId(pos.id);
           await closeCfdPosition(pos.id);
-          setSnackbar({ open: true, message: `Đã đóng vị thế ${pos.symbol}.`, severity: 'success' });
+          setSnackbar({ open: true, message: `Đã đóng lệnh ${pos.symbol}.`, severity: 'success' });
           await Promise.all([
             fetchDashboard(false),
-            fetchChartData(selectedSymbol, chartTimeframe, strategyFilter, true)
+            fetchChartData(selectedSymbol, chartTimeframe, true)
           ]);
         } catch (err) {
           setSnackbar({ open: true, message: err.message, severity: 'error' });
@@ -514,15 +566,15 @@ export default function CfdTradingPage() {
   const handleReset = () => {
     setConfirmDialog({
       open: true,
-      title: 'Reset tài khoản Exness CFD Demo về $200.00?',
-      content: 'Toàn bộ lệnh đang mở, lịch sử giao dịch và log trên tab Exness CFD sẽ được xóa sạch về mốc $200.00 USD (0.01 Lot, 1:200). Không ảnh hưởng đến các bot Crypto.',
+      title: 'Reset tài khoản Demo về $200.00?',
+      content: 'Xóa sạch các lệnh Demo hiện tại trên tab này để bắt đầu lại từ mốc $200.00 (0.01 Lot).',
       onConfirm: async () => {
         try {
           await resetCfdAccount(200.0, 0.01, 200);
-          setSnackbar({ open: true, message: 'Đã reset tài khoản Exness CFD về $200.00 USD!', severity: 'success' });
+          setSnackbar({ open: true, message: 'Đã reset tài khoản Demo về $200.00!', severity: 'success' });
           await Promise.all([
             fetchDashboard(false),
-            fetchChartData(selectedSymbol, chartTimeframe, strategyFilter, true)
+            fetchChartData(selectedSymbol, chartTimeframe, true)
           ]);
         } catch (err) {
           setSnackbar({ open: true, message: err.message, severity: 'error' });
@@ -543,831 +595,605 @@ export default function CfdTradingPage() {
   const markets = dashboard?.markets || [];
   const positions = dashboard?.positions || [];
   const orders = dashboard?.orders || [];
-  const logs = dashboard?.logs || [];
   const equityHistory = (dashboard?.equityHistory || []).map((pt) => ({
     time: fmtTimeVN(pt.timestamp),
-    equity: Number(pt.equity),
-    balance: Number(pt.balance)
+    equity: Number(pt.equity)
   }));
 
   const winrate = acc.total_trades > 0 ? ((acc.winning_trades / acc.total_trades) * 100).toFixed(1) : '0.0';
-  const netReturnUsd = Number(acc.equity || 200) - Number(acc.initial_balance || 200);
-  const netReturnPct = Number(acc.initial_balance || 200) > 0 ? ((netReturnUsd / Number(acc.initial_balance || 200)) * 100).toFixed(2) : '0.00';
+  const netUsd = Number(acc.equity || 200) - Number(acc.initial_balance || 200);
   const enabledStrategies = acc.enabled_strategies || [];
   const latestInd = chartData?.latestIndicators || {};
   const decimals = chartData?.spec?.decimals ?? 2;
 
+  const liveSymTick = livePrices[selectedSymbol];
+  const displayPrice = liveSymTick?.price ?? latestInd.close;
+
+  // Build plain-Vietnamese Mentor Summary (no jargon!)
+  const evaluations = chartData?.evaluations || [];
+  const activeSignal = evaluations.find((e) => e.action !== 'HOLD');
+  const trendState =
+    latestInd.ema21 && latestInd.ema50
+      ? latestInd.ema21 > latestInd.ema50
+        ? { label: 'Xu hướng TĂNG', color: 'success.main', hint: 'Giá đang đi lên (ưu tiên canh BUY khi giá chỉnh nhẹ, hạn chế chặn đầu bán ngược sóng).' }
+        : { label: 'Xu hướng GIẢM', color: 'error.main', hint: 'Giá đang đi xuống (ưu tiên canh SELL khi giá hồi nhẹ, hạn chế bắt đáy).' }
+      : { label: 'Đang đi ngang', color: 'text.secondary', hint: 'Chưa rõ hướng tăng/giảm, cần kiên nhẫn quan sát.' };
+
+  const primaryPreview = activeSignal || evaluations[0];
+  const estRisk = primaryPreview?.riskUsd || 0;
+  const estReward = primaryPreview?.rewardUsd || 0;
+
   return (
     <Box sx={{ pb: 4 }}>
-      {/* HEADER BAR */}
-      <MainCard sx={{ mb: 2 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', md: 'center' }} spacing={2}>
+      {/* CLEAN COMPACT TOP HEADER + 3 MAIN TABS */}
+      <MainCard content={false} sx={{ px: 2.5, pt: 2, pb: 0, mb: 2 }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', md: 'center' }} spacing={1.5} sx={{ pb: 1.5 }}>
           <Box>
-            <Stack direction="row" spacing={1.2} alignItems="center" flexWrap="wrap">
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
               <Typography variant="h4" fontWeight={700}>
-                Exness CFD / MT5 Auto Trade
+                Học & Luyện Demo CFD (MT5 / Exness)
               </Typography>
-              <Chip label="Demo $200" color="warning" size="small" />
-              <Chip label={`${acc.lot_size || '0.01'} Lot cố định`} color="primary" variant="outlined" size="small" />
-              <Chip label={`Đòn bẩy 1:${acc.leverage || 200}`} variant="outlined" size="small" />
+              <Chip label="Giá Real-time" color="success" size="small" variant="outlined" />
             </Stack>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Mô phỏng giao dịch XAUUSD, Forex & Chỉ số chuẩn Exness MT5 — có biểu đồ nến + giải thích chi tiết từng điều kiện BUY/SELL
-            </Typography>
           </Box>
 
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
-            <FormControlLabel
-              control={<Switch checked={Boolean(acc.is_bot_active)} onChange={handleToggleBot} disabled={toggling} color="success" />}
-              label={
-                <Typography variant="subtitle2" color={acc.is_bot_active ? 'success.main' : 'text.secondary'}>
-                  {acc.is_bot_active ? 'Auto Bot: ĐANG CHẠY' : 'Auto Bot: TẠM DỪNG'}
-                </Typography>
-              }
-            />
-            <ButtonGroup size="small" variant="outlined">
-              {['15m', '1h'].map((tf) => (
-                <Button
-                  key={tf}
-                  variant={acc.active_timeframe === tf ? 'contained' : 'outlined'}
-                  onClick={() => handleChangeAutoTf(tf)}
-                >
-                  Bot {tf.toUpperCase()}
-                </Button>
-              ))}
-            </ButtonGroup>
-            <Tooltip title="Làm mới dữ liệu">
-              <IconButton onClick={() => { fetchDashboard(false); fetchChartData(selectedSymbol, chartTimeframe, strategyFilter, false); }}>
-                <ReloadOutlined />
-              </IconButton>
-            </Tooltip>
-            <Button size="small" variant="outlined" color="error" startIcon={<DeleteOutlined />} onClick={handleReset}>
+            <Box sx={{ px: 1.5, py: 0.6, borderRadius: 1.5, border: `1px solid ${theme.palette.divider}` }}>
+              <Typography variant="caption" color="text.secondary">Vốn Demo: </Typography>
+              <Typography variant="subtitle2" component="span" fontWeight={700}>
+                ${Number(acc.equity || 200).toFixed(2)}
+              </Typography>
+              <Typography
+                variant="caption"
+                component="span"
+                fontWeight={700}
+                color={netUsd >= 0 ? 'success.main' : 'error.main'}
+                sx={{ ml: 0.8 }}
+              >
+                ({fmtUsd(netUsd)})
+              </Typography>
+            </Box>
+            <Chip label="0.01 Lot cố định" size="small" color="primary" variant="outlined" />
+            <Button size="small" color="error" variant="text" startIcon={<DeleteOutlined />} onClick={handleReset}>
               Reset $200
             </Button>
           </Stack>
         </Stack>
+
+        <Tabs value={mainTab} onChange={(_, v) => setMainTab(v)}>
+          <Tab icon={<LineChartOutlined />} iconPosition="start" label="1. Biểu đồ & Thực hành Demo" />
+          <Tab icon={<BookOutlined />} iconPosition="start" label="2. Học từ số 0 (6 bài nhập môn)" />
+          <Tab icon={<HistoryOutlined />} iconPosition="start" label={`3. Nhật ký lệnh (${orders.length})`} />
+        </Tabs>
       </MainCard>
 
-      {/* 4 KPI STAT CARDS */}
-      <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-          <Card variant="outlined" sx={{ p: 2, height: '100%' }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Typography variant="caption" color="text.secondary">VỐN THỰC TẾ (EQUITY)</Typography>
-              <DollarCircleOutlined style={{ fontSize: 18, color: theme.palette.primary.main }} />
-            </Stack>
-            <Typography variant="h4" fontWeight={700} sx={{ mt: 0.5 }}>
-              ${Number(acc.equity || 200).toFixed(2)}
-            </Typography>
-            <Typography variant="caption" color={netReturnUsd >= 0 ? 'success.main' : 'error.main'}>
-              {fmtUsd(netReturnUsd)} ({netReturnUsd >= 0 ? '+' : ''}{netReturnPct}%) so với vốn gốc ${Number(acc.initial_balance || 200).toFixed(0)}
-            </Typography>
-          </Card>
-        </Grid>
-
-        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-          <Card variant="outlined" sx={{ p: 2, height: '100%' }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Typography variant="caption" color="text.secondary">SỐ DƯ VÍ & LÃI THẢ NỔI</Typography>
-              <ThunderboltOutlined style={{ fontSize: 18, color: '#f59e0b' }} />
-            </Stack>
-            <Typography variant="h4" fontWeight={700} sx={{ mt: 0.5 }}>
-              ${Number(acc.balance || 200).toFixed(2)}
-            </Typography>
-            <Typography variant="caption" color={Number(acc.unrealized_pnl || 0) >= 0 ? 'success.main' : 'error.main'}>
-              Thả nổi: {fmtUsd(acc.unrealized_pnl || 0)} • Đã chốt: {fmtUsd(acc.realized_pnl || 0)}
-            </Typography>
-          </Card>
-        </Grid>
-
-        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-          <Card variant="outlined" sx={{ p: 2, height: '100%' }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Typography variant="caption" color="text.secondary">KÝ QUỸ (MARGIN 1:{acc.leverage || 200})</Typography>
-              <SafetyCertificateOutlined style={{ fontSize: 18, color: '#10b981' }} />
-            </Stack>
-            <Typography variant="h4" fontWeight={700} sx={{ mt: 0.5 }}>
-              ${Number(acc.free_margin ?? acc.equity ?? 200).toFixed(2)}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Free Margin • Đang dùng: ${Number(acc.used_margin || 0).toFixed(2)} ({positions.length}/4 lệnh)
-            </Typography>
-          </Card>
-        </Grid>
-
-        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-          <Card variant="outlined" sx={{ p: 2, height: '100%' }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Typography variant="caption" color="text.secondary">HIỆU SUẤT & DRAWDOWN</Typography>
-              <TrophyOutlined style={{ fontSize: 18, color: '#a855f7' }} />
-            </Stack>
-            <Typography variant="h4" fontWeight={700} sx={{ mt: 0.5 }}>
-              {winrate}%
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              {acc.winning_trades || 0}W / {acc.losing_trades || 0}L ({acc.total_trades || 0} lệnh) • Max DD: {Number(acc.max_drawdown_pct || 0).toFixed(2)}%
-            </Typography>
-          </Card>
-        </Grid>
-      </Grid>
-
-      {/* 6-ASSET MARKET WATCHLIST */}
-      <Grid container spacing={1.5} sx={{ mb: 2 }}>
-        {markets.map((m) => {
-          const isSelected = m.symbol === selectedSymbol;
-          const up = Number(m.changePct || 0) >= 0;
-          return (
-            <Grid key={m.symbol} size={{ xs: 6, sm: 4, md: 2 }}>
-              <Card
-                variant="outlined"
-                onClick={() => setSelectedSymbol(m.symbol)}
-                sx={{
-                  p: 1.5,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s',
-                  borderColor: isSelected ? theme.palette.primary.main : 'divider',
-                  borderWidth: isSelected ? 2 : 1,
-                  bgcolor: isSelected ? alpha(theme.palette.primary.main, isDark ? 0.12 : 0.05) : 'background.paper',
-                  '&:hover': { borderColor: theme.palette.primary.main }
-                }}
-              >
-                <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Typography variant="subtitle2" fontWeight={700}>{m.symbol}</Typography>
-                  {m.hasOpenPosition ? (
-                    <Chip
-                      label={m.openSide}
-                      size="small"
-                      color={m.openSide === 'BUY' ? 'success' : 'error'}
-                      sx={{ height: 18, fontSize: 10 }}
-                    />
-                  ) : m.topSignal !== 'HOLD' ? (
-                    <Chip
-                      label={`Gợi ý ${m.topSignal}`}
-                      size="small"
-                      color={m.topSignal === 'BUY' ? 'success' : 'error'}
-                      variant="outlined"
-                      sx={{ height: 18, fontSize: 10 }}
-                    />
-                  ) : null}
-                </Stack>
-                <Typography variant="caption" color="text.secondary" noWrap display="block">
-                  {m.name}
-                </Typography>
-                <Stack direction="row" justifyContent="space-between" alignItems="baseline" sx={{ mt: 0.6 }}>
-                  <Typography variant="subtitle1" fontWeight={700}>
-                    {fmtPrice(m.price, m.decimals)}
-                  </Typography>
-                  <Typography variant="caption" color={up ? 'success.main' : 'error.main'} fontWeight={600}>
-                    {up ? '+' : ''}{Number(m.changePct || 0).toFixed(2)}%
-                  </Typography>
-                </Stack>
-              </Card>
-            </Grid>
-          );
-        })}
-      </Grid>
-
-      {/* MAIN SPLIT: INTERACTIVE CHART (LEFT) + LIVE SIGNAL REASONING (RIGHT) */}
-      <Grid container spacing={2} sx={{ mb: 2 }}>
-        {/* CHART COLUMN */}
-        <Grid size={{ xs: 12, lg: 8 }}>
-          <MainCard content={false} sx={{ p: 2 }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1} sx={{ mb: 1.5 }}>
-              <Box>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <LineChartOutlined style={{ fontSize: 18, color: theme.palette.primary.main }} />
-                  <Typography variant="h5" fontWeight={700}>
-                    {selectedSymbol} — {chartData?.spec?.name || ''}
-                  </Typography>
-                  <Chip label={chartData?.spec?.category || 'CFD'} size="small" variant="outlined" />
-                </Stack>
-                <Typography variant="caption" color="text.secondary">
-                  {chartData?.spec?.note} • Spread mô phỏng: {chartData?.spec?.spread}
-                </Typography>
-              </Box>
-
-              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                <ButtonGroup size="small">
-                  {['15m', '1h', '4h'].map((tf) => (
-                    <Button
-                      key={tf}
-                      variant={chartTimeframe === tf ? 'contained' : 'outlined'}
-                      onClick={() => setChartTimeframe(tf)}
-                    >
-                      {tf.toUpperCase()}
-                    </Button>
-                  ))}
-                </ButtonGroup>
-              </Stack>
-            </Stack>
-
-            {/* INDICATOR TOGGLE & LIVE READOUT STRIP */}
-            <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" sx={{ mb: 1.2, gap: 0.8 }}>
-              <Chip
-                size="small"
-                label="EMA 21/50/200"
-                color={showEma ? 'warning' : 'default'}
-                variant={showEma ? 'filled' : 'outlined'}
-                onClick={() => setShowEma(!showEma)}
-              />
-              <Chip
-                size="small"
-                label="Bollinger Bands"
-                color={showBB ? 'info' : 'default'}
-                variant={showBB ? 'filled' : 'outlined'}
-                onClick={() => setShowBB(!showBB)}
-              />
-              <Chip
-                size="small"
-                label="Hỗ trợ / Kháng cự"
-                color={showSR ? 'success' : 'default'}
-                variant={showSR ? 'filled' : 'outlined'}
-                onClick={() => setShowSR(!showSR)}
-              />
-              <Chip
-                size="small"
-                label="Mũi tên BUY/SELL"
-                color={showMarkers ? 'primary' : 'default'}
-                variant={showMarkers ? 'filled' : 'outlined'}
-                onClick={() => setShowMarkers(!showMarkers)}
-              />
-              <Divider orientation="vertical" flexItem />
-              <Typography variant="caption" color="text.secondary">
-                RSI(14): <b>{latestInd.rsi ?? '—'}</b> • ADX(14): <b>{latestInd.adx ?? '—'}</b> • ATR: <b>{latestInd.atr ?? '—'}</b> • Nến: <b>{latestInd.priceAction?.label || '—'}</b>
-              </Typography>
-            </Stack>
-
-            {/* CROSSHAIR BAR */}
-            <Box sx={{ minHeight: 22, mb: 0.5 }}>
-              {crosshair ? (
-                <Typography variant="caption" color="text.secondary">
-                  {crosshair.time} | O: {fmtPrice(crosshair.open, decimals)} | H: {fmtPrice(crosshair.high, decimals)} | L: {fmtPrice(crosshair.low, decimals)} | C: {fmtPrice(crosshair.close, decimals)}
-                </Typography>
-              ) : (
-                <Typography variant="caption" color="text.secondary">
-                  Di chuột lên biểu đồ để xem chi tiết từng nến • Hỗ trợ gần nhất: {fmtPrice(latestInd.nearestSupport, decimals)} | Kháng cự gần nhất: {fmtPrice(latestInd.nearestResistance, decimals)}
-                </Typography>
-              )}
-            </Box>
-
-            {/* LIGHTWEIGHT CHARTS CONTAINER */}
-            <Box sx={{ position: 'relative', width: '100%', height: 430, borderRadius: 1, overflow: 'hidden', border: `1px solid ${theme.palette.divider}` }}>
-              {chartLoading && (
-                <Box sx={{ position: 'absolute', inset: 0, zIndex: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: alpha(theme.palette.background.paper, 0.6) }}>
-                  <CircularProgress size={32} />
-                </Box>
-              )}
-              <Box ref={chartContainerRef} sx={{ width: '100%', height: '100%' }} />
-            </Box>
-
-            {/* RECENT SIGNAL MARKERS ON CHART — CLICK TO READ WHY */}
-            <Box sx={{ mt: 1.5 }}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.8 }}>
-                <Typography variant="subtitle2" fontWeight={700}>
-                  Các điểm mũi tên BUY/SELL xuất hiện gần đây trên biểu đồ (bấm để xem lý do + vẽ SL/TP gợi ý):
-                </Typography>
-                {selectedMarker && (
-                  <Button size="small" onClick={() => setSelectedMarker(null)}>Bỏ chọn</Button>
-                )}
-              </Stack>
-
-              {(chartData?.historicalMarkers || []).length === 0 ? (
-                <Typography variant="caption" color="text.secondary">
-                  Chưa có điểm kích hoạt chiến lược nào trong 100 nến gần nhất của khung {chartTimeframe.toUpperCase()}.
-                </Typography>
-              ) : (
-                <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ gap: 0.8 }}>
-                  {(chartData.historicalMarkers || []).slice(-8).reverse().map((m, i) => {
-                    const active = selectedMarker && selectedMarker.time === m.time && selectedMarker.strategyKey === m.strategyKey;
-                    return (
-                      <Chip
-                        key={`${m.time}_${m.strategyKey}_${i}`}
-                        size="small"
-                        icon={m.side === 'BUY' ? <RiseOutlined /> : <FallOutlined />}
-                        label={`${m.side} ${m.shortName} @ ${fmtPrice(m.price, decimals)} (${fmtTimeVN(m.time)})`}
-                        color={m.side === 'BUY' ? 'success' : 'error'}
-                        variant={active ? 'filled' : 'outlined'}
-                        onClick={() => setSelectedMarker(active ? null : m)}
-                      />
-                    );
-                  })}
-                </Stack>
-              )}
-
-              {selectedMarker && (
-                <Alert severity={selectedMarker.side === 'BUY' ? 'success' : 'error'} sx={{ mt: 1.2 }}>
-                  <Typography variant="subtitle2" fontWeight={700}>
-                    Điểm {selectedMarker.side} ({selectedMarker.shortName}) lúc {fmtTimeVN(selectedMarker.time)} tại {fmtPrice(selectedMarker.price, decimals)}
-                  </Typography>
-                  <Typography variant="body2" sx={{ mt: 0.3 }}>
-                    Lý do: {selectedMarker.reason}
-                  </Typography>
-                  <Typography variant="caption" display="block" sx={{ mt: 0.4 }}>
-                    SL gợi ý: {fmtPrice(selectedMarker.stopLoss, decimals)} • TP gợi ý: {fmtPrice(selectedMarker.takeProfit, decimals)} (đã vẽ đường đứt nét trên biểu đồ)
-                  </Typography>
-                </Alert>
-              )}
-            </Box>
-          </MainCard>
-        </Grid>
-
-        {/* RIGHT COLUMN: KEY TECHNICAL LEVELS, QUICK STATUS & MANUAL 0.01 LOT */}
-        <Grid size={{ xs: 12, lg: 4 }}>
-          <MainCard content={false} sx={{ p: 2, height: '100%', display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <Box>
-              <Typography variant="h5" fontWeight={700}>
-                Bảng điều khiển {selectedSymbol} ({chartTimeframe.toUpperCase()})
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                Thông số kỹ thuật trực tiếp & luyện tập vào lệnh 0.01 Lot
-              </Typography>
-            </Box>
-
-            {/* KEY TECHNICAL SNAPSHOT */}
-            <Box sx={{ p: 1.5, borderRadius: 1.5, border: `1px solid ${theme.palette.divider}`, bgcolor: alpha(theme.palette.background.default, isDark ? 0.45 : 0.6) }}>
-              <Typography variant="caption" fontWeight={700} color="text.secondary" display="block" sx={{ mb: 1 }}>
-                CẤU TRÚC GIÁ & CHỈ BÁO HIỆN TẠI
-              </Typography>
-              <Grid container spacing={1}>
-                <Grid size={{ xs: 6 }}>
-                  <Typography variant="caption" color="text.secondary" display="block">Kháng cự gần nhất</Typography>
-                  <Typography variant="subtitle2" fontWeight={700} color="error.main">
-                    {fmtPrice(latestInd.nearestResistance, decimals)}
-                  </Typography>
-                </Grid>
-                <Grid size={{ xs: 6 }}>
-                  <Typography variant="caption" color="text.secondary" display="block">Hỗ trợ gần nhất</Typography>
-                  <Typography variant="subtitle2" fontWeight={700} color="success.main">
-                    {fmtPrice(latestInd.nearestSupport, decimals)}
-                  </Typography>
-                </Grid>
-                <Grid size={{ xs: 4 }}>
-                  <Typography variant="caption" color="text.secondary" display="block">EMA 21</Typography>
-                  <Typography variant="body2" fontWeight={600} sx={{ color: '#f59e0b' }}>
-                    {fmtPrice(latestInd.ema21, decimals)}
-                  </Typography>
-                </Grid>
-                <Grid size={{ xs: 4 }}>
-                  <Typography variant="caption" color="text.secondary" display="block">EMA 50</Typography>
-                  <Typography variant="body2" fontWeight={600} sx={{ color: '#a855f7' }}>
-                    {fmtPrice(latestInd.ema50, decimals)}
-                  </Typography>
-                </Grid>
-                <Grid size={{ xs: 4 }}>
-                  <Typography variant="caption" color="text.secondary" display="block">EMA 200</Typography>
-                  <Typography variant="body2" fontWeight={600} sx={{ color: '#06b6d4' }}>
-                    {fmtPrice(latestInd.ema200, decimals)}
-                  </Typography>
-                </Grid>
-                <Grid size={{ xs: 4 }}>
-                  <Typography variant="caption" color="text.secondary" display="block">RSI (14)</Typography>
-                  <Typography variant="body2" fontWeight={700}>
-                    {latestInd.rsi ?? '—'}
-                  </Typography>
-                </Grid>
-                <Grid size={{ xs: 4 }}>
-                  <Typography variant="caption" color="text.secondary" display="block">ADX (14)</Typography>
-                  <Typography variant="body2" fontWeight={700}>
-                    {latestInd.adx ?? '—'}
-                  </Typography>
-                </Grid>
-                <Grid size={{ xs: 4 }}>
-                  <Typography variant="caption" color="text.secondary" display="block">ATR (14)</Typography>
-                  <Typography variant="body2" fontWeight={700}>
-                    {fmtPrice(latestInd.atr, decimals)}
-                  </Typography>
-                </Grid>
-              </Grid>
-              <Divider sx={{ my: 1 }} />
-              <Typography variant="caption" color="text.secondary">
-                Hành động giá (Price Action): <b>{latestInd.priceAction?.label || '—'}</b>
-              </Typography>
-            </Box>
-
-            {/* COMPACT 4-STRATEGY QUICK STATUS & FILTER */}
-            <Box>
-              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-                <Typography variant="caption" fontWeight={700} color="text.secondary">
-                  TRẠNG THÁI 4 CHIẾN LƯỢC (BẤM ĐỂ LỌC MŨI TÊN)
-                </Typography>
-                {strategyFilter !== 'ALL' && (
-                  <Button size="small" sx={{ py: 0, minHeight: 20, fontSize: 11 }} onClick={() => setStrategyFilter('ALL')}>
-                    Hiện tất cả
-                  </Button>
-                )}
-              </Stack>
-              <Stack spacing={0.8}>
-                {(chartData?.evaluations || []).map((ev) => {
-                  const isEnabled = enabledStrategies.includes(ev.strategyKey);
-                  const isFiltered = strategyFilter === ev.strategyKey;
-                  const passedCnt = (ev.checklist || []).filter((c) => c.passed).length;
-                  const totalCnt = (ev.checklist || []).length;
-                  const actionColor = ev.action === 'BUY' ? 'success' : ev.action === 'SELL' ? 'error' : 'default';
-                  return (
-                    <Box
-                      key={ev.strategyKey}
-                      onClick={() => setStrategyFilter(isFiltered ? 'ALL' : ev.strategyKey)}
-                      sx={{
-                        p: 1,
-                        px: 1.2,
-                        borderRadius: 1.2,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        border: `1px solid ${isFiltered ? theme.palette.primary.main : theme.palette.divider}`,
-                        bgcolor: isFiltered ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06) : 'transparent',
-                        '&:hover': { borderColor: theme.palette.primary.main }
-                      }}
-                    >
-                      <Box sx={{ minWidth: 0, pr: 1 }}>
-                        <Typography variant="subtitle2" fontWeight={700} noWrap>
-                          {ev.shortName}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          Đạt {passedCnt}/{totalCnt} tiêu chí
-                        </Typography>
-                      </Box>
-                      <Stack direction="row" spacing={0.8} alignItems="center" onClick={(e) => e.stopPropagation()}>
-                        <Chip
-                          size="small"
-                          label={ev.action === 'HOLD' ? 'CHỜ' : ev.action}
-                          color={actionColor}
-                          sx={{ fontWeight: 700, height: 22, minWidth: 50 }}
-                        />
-                        <Tooltip title={isEnabled ? 'Auto Bot đang bật chiến lược này' : 'Đã tắt khỏi Auto Bot'}>
-                          <Switch
-                            size="small"
-                            checked={isEnabled}
-                            onChange={() => handleToggleStrategy(ev.strategyKey)}
-                          />
-                        </Tooltip>
-                      </Stack>
-                    </Box>
-                  );
-                })}
-              </Stack>
-            </Box>
-
-            {/* QUICK MANUAL PRACTICE BUTTONS (0.01 LOT) */}
-            <Box sx={{ mt: 'auto', p: 1.5, borderRadius: 1.5, bgcolor: alpha(theme.palette.primary.main, isDark ? 0.1 : 0.05), border: `1px solid ${theme.palette.divider}` }}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-                <Typography variant="caption" fontWeight={700}>
-                  LUYỆN VÀO LỆNH THỦ CÔNG ({acc.lot_size || '0.01'} LOT)
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  SL/TP tự động 1:2
-                </Typography>
-              </Stack>
-              <Stack direction="row" spacing={1}>
-                <Button
-                  fullWidth
-                  variant="contained"
-                  color="success"
-                  startIcon={<RiseOutlined />}
-                  disabled={ordering}
-                  onClick={() => handleManualOrder('BUY')}
-                >
-                  BUY 0.01 Lot
-                </Button>
-                <Button
-                  fullWidth
-                  variant="contained"
-                  color="error"
-                  startIcon={<FallOutlined />}
-                  disabled={ordering}
-                  onClick={() => handleManualOrder('SELL')}
-                >
-                  SELL 0.01 Lot
-                </Button>
-              </Stack>
-            </Box>
-          </MainCard>
-        </Grid>
-      </Grid>
-
-      {/* FULL-WIDTH 2x2 GRID: DETAILED BUY/SELL REASONING CARDS (ZERO CLIPPING) */}
-      <MainCard
-        title={`Phân tích chi tiết lý do BUY / SELL / CHỜ — ${selectedSymbol} (${chartTimeframe.toUpperCase()})`}
-        secondary={
-          <Typography variant="caption" color="text.secondary">
-            Hiển thị đầy đủ điều kiện của từng trường phái để dễ so sánh
-          </Typography>
-        }
-        sx={{ mb: 2 }}
-      >
-        <Grid container spacing={2}>
-          {(chartData?.evaluations || []).map((ev) => {
-            const isEnabled = enabledStrategies.includes(ev.strategyKey);
-            const passedCnt = (ev.checklist || []).filter((c) => c.passed).length;
-            const totalCnt = (ev.checklist || []).length;
-            const actionColor = ev.action === 'BUY' ? 'success' : ev.action === 'SELL' ? 'error' : 'default';
-            const borderAccent = ev.action === 'BUY' ? '#10b981' : ev.action === 'SELL' ? '#ef4444' : theme.palette.divider;
-
-            return (
-              <Grid key={ev.strategyKey} size={{ xs: 12, md: 6 }}>
+      {/* ================================================= */}
+      {/* TAB 1: CLEAN PRACTICE CHART + MENTOR ASSISTANT    */}
+      {/* ================================================= */}
+      {mainTab === 0 && (
+        <Box>
+          {/* COMPACT 1-ROW ASSET SWITCHER WITH REAL-TIME PRICES */}
+          <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mb: 2, gap: 1 }}>
+            {markets.map((m) => {
+              const selected = m.symbol === selectedSymbol;
+              const livePx = livePrices[m.symbol]?.price ?? m.price;
+              const chg = livePrices[m.symbol]?.changePct ?? m.changePct ?? 0;
+              const up = Number(chg) >= 0;
+              return (
                 <Card
+                  key={m.symbol}
                   variant="outlined"
+                  onClick={() => setSelectedSymbol(m.symbol)}
                   sx={{
-                    p: 2,
-                    height: '100%',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    borderColor: borderAccent,
-                    borderLeftWidth: ev.action !== 'HOLD' ? 4 : 1,
-                    bgcolor: ev.action !== 'HOLD' ? alpha(borderAccent, isDark ? 0.08 : 0.04) : 'background.paper'
+                    px: 1.6,
+                    py: 1,
+                    cursor: 'pointer',
+                    minWidth: 138,
+                    flex: { xs: '1 1 45%', sm: '0 1 auto' },
+                    borderColor: selected ? theme.palette.primary.main : 'divider',
+                    borderWidth: selected ? 2 : 1,
+                    bgcolor: selected ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.05) : 'background.paper',
+                    '&:hover': { borderColor: theme.palette.primary.main }
                   }}
                 >
-                  <Box>
-                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                      <Box>
-                        <Typography variant="h6" fontWeight={700}>
-                          {ev.name}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {ev.tools} • Phong cách: {ev.style}
-                        </Typography>
-                      </Box>
-                      <Stack direction="row" spacing={0.8} alignItems="center">
-                        <Chip
-                          size="small"
-                          label={`${passedCnt}/${totalCnt} đạt`}
-                          variant="outlined"
-                          color={passedCnt === totalCnt && totalCnt > 0 ? 'success' : 'default'}
-                        />
-                        <Chip
-                          size="small"
-                          label={ev.action === 'HOLD' ? 'ĐANG CHỜ' : ev.action}
-                          color={actionColor}
-                          sx={{ fontWeight: 700 }}
-                        />
-                        <Tooltip title={isEnabled ? 'Đang bật cho Auto Bot' : 'Đang tắt khỏi Auto Bot'}>
-                          <Switch
-                            size="small"
-                            checked={isEnabled}
-                            onChange={() => handleToggleStrategy(ev.strategyKey)}
-                          />
-                        </Tooltip>
-                      </Stack>
-                    </Stack>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                    <Typography variant="subtitle2" fontWeight={700}>{m.symbol}</Typography>
+                    {m.hasOpenPosition && (
+                      <Chip
+                        label={m.openSide}
+                        size="small"
+                        color={m.openSide === 'BUY' ? 'success' : 'error'}
+                        sx={{ height: 18, fontSize: 10 }}
+                      />
+                    )}
+                  </Stack>
+                  <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={1} sx={{ mt: 0.3 }}>
+                    <Typography variant="body2" fontWeight={700}>
+                      {fmtPrice(livePx, m.decimals)}
+                    </Typography>
+                    <Typography variant="caption" color={up ? 'success.main' : 'error.main'}>
+                      {up ? '+' : ''}{Number(chg).toFixed(2)}%
+                    </Typography>
+                  </Stack>
+                </Card>
+              );
+            })}
+          </Stack>
 
-                    <Box
-                      sx={{
-                        mt: 1.2,
-                        p: 1.2,
-                        borderRadius: 1,
-                        bgcolor: alpha(theme.palette.text.primary, isDark ? 0.05 : 0.03)
-                      }}
-                    >
-                      <Typography variant="body2" sx={{ lineHeight: 1.55 }}>
-                        {ev.summary}
+          {/* MAIN 2-COLUMN WORKSPACE */}
+          <Grid container spacing={2} sx={{ mb: 2 }}>
+            {/* LEFT: CLEAN CANDLESTICK CHART */}
+            <Grid size={{ xs: 12, lg: 8 }}>
+              <MainCard content={false} sx={{ p: 2 }}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1} sx={{ mb: 1.5 }}>
+                  <Box>
+                    <Stack direction="row" spacing={1.2} alignItems="baseline" flexWrap="wrap">
+                      <Typography variant="h4" fontWeight={700}>
+                        {selectedSymbol}
+                      </Typography>
+                      <Typography variant="h5" fontWeight={700} color="primary.main">
+                        {fmtPrice(displayPrice, decimals)}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        ({chartData?.spec?.name})
+                      </Typography>
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary">
+                      {chartData?.spec?.note}
+                      {selectedSymbol === 'XAUUSD' && liveSymTick?.spotBid
+                        ? ` • Giá Vàng Spot Exness tham chiếu: ${liveSymTick.spotBid} / ${liveSymTick.spotAsk}`
+                        : liveSymTick?.bid
+                          ? ` • Bid: ${liveSymTick.bid} / Ask: ${liveSymTick.ask}`
+                          : ''}
+                    </Typography>
+                  </Box>
+
+                  <ButtonGroup size="small">
+                    {['15m', '1h', '4h'].map((tf) => (
+                      <Button
+                        key={tf}
+                        variant={chartTimeframe === tf ? 'contained' : 'outlined'}
+                        onClick={() => setChartTimeframe(tf)}
+                      >
+                        {tf.toUpperCase()}
+                      </Button>
+                    ))}
+                  </ButtonGroup>
+                </Stack>
+
+                {/* ONLY 3 SIMPLE BEGINNER TOGGLES */}
+                <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mb: 1.5, gap: 0.8 }}>
+                  <Chip
+                    size="small"
+                    label="Đường xu hướng (EMA 21/50)"
+                    color={showEma ? 'warning' : 'default'}
+                    variant={showEma ? 'filled' : 'outlined'}
+                    onClick={() => setShowEma(!showEma)}
+                  />
+                  <Chip
+                    size="small"
+                    label="Vùng cản (Sàn / Trần)"
+                    color={showSR ? 'success' : 'default'}
+                    variant={showSR ? 'filled' : 'outlined'}
+                    onClick={() => setShowSR(!showSR)}
+                  />
+                  <Chip
+                    size="small"
+                    label="Mũi tên gợi ý BUY / SELL"
+                    color={showMarkers ? 'primary' : 'default'}
+                    variant={showMarkers ? 'filled' : 'outlined'}
+                    onClick={() => setShowMarkers(!showMarkers)}
+                  />
+                </Stack>
+
+                {/* CANDLESTICK CHART */}
+                <Box sx={{ position: 'relative', width: '100%', height: 440, borderRadius: 1.5, overflow: 'hidden', border: `1px solid ${theme.palette.divider}` }}>
+                  {chartLoading && (
+                    <Box sx={{ position: 'absolute', inset: 0, zIndex: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: alpha(theme.palette.background.paper, 0.55) }}>
+                      <CircularProgress size={30} />
+                    </Box>
+                  )}
+                  <Box ref={chartContainerRef} sx={{ width: '100%', height: '100%' }} />
+                </Box>
+
+                {/* INTERACTIVE CANDLE TEACHER BAR */}
+                <Box sx={{ mt: 1.5, p: 1.3, borderRadius: 1.5, bgcolor: alpha(theme.palette.primary.main, isDark ? 0.08 : 0.04), border: `1px solid ${theme.palette.divider}` }}>
+                  {hoveredCandle ? (
+                    <Box>
+                      <Typography variant="subtitle2" fontWeight={700}>
+                        Đang xem nến lúc {hoveredCandle.time}: {hoveredCandle.desc}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Mở cửa: {fmtPrice(hoveredCandle.open, decimals)} • Cao nhất: {fmtPrice(hoveredCandle.high, decimals)} • Thấp nhất: {fmtPrice(hoveredCandle.low, decimals)} • Đóng cửa: {fmtPrice(hoveredCandle.close, decimals)}
                       </Typography>
                     </Box>
+                  ) : (
+                    <Typography variant="body2" color="text.secondary">
+                      Mẹo học đọc nến: Di chuột vào bất kỳ cây nến nào trên biểu đồ để hệ thống giải thích ý nghĩa cây nến đó bằng tiếng Việt.
+                    </Typography>
+                  )}
+                </Box>
 
-                    {/* CONDITION CHECKLIST — SPACIOUS & UNCLIPPED */}
-                    <Stack spacing={0.8} sx={{ mt: 1.4 }}>
-                      {(ev.checklist || []).map((item, idx) => (
-                        <Stack
-                          key={idx}
-                          direction="row"
-                          spacing={1}
-                          alignItems="flex-start"
-                          sx={{
-                            p: 0.75,
-                            px: 1,
-                            borderRadius: 1,
-                            bgcolor: item.passed ? alpha('#10b981', isDark ? 0.09 : 0.06) : 'transparent',
-                            border: `1px solid ${item.passed ? alpha('#10b981', 0.3) : theme.palette.divider}`
-                          }}
-                        >
-                          {item.passed ? (
-                            <CheckCircleOutlined style={{ color: '#10b981', marginTop: 3, fontSize: 15, flexShrink: 0 }} />
-                          ) : (
-                            <CloseCircleOutlined style={{ color: '#94a3b8', marginTop: 3, fontSize: 15, flexShrink: 0 }} />
-                          )}
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography variant="body2" fontWeight={item.passed ? 600 : 400} color={item.passed ? 'text.primary' : 'text.secondary'}>
-                              {item.label}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" display="block">
-                              {item.detail}
-                            </Typography>
-                          </Box>
-                        </Stack>
-                      ))}
+                {/* RECENT HISTORICAL SIGNAL PILLS (OPTIONAL CLICK TO STUDY) */}
+                {(chartData?.historicalMarkers || []).length > 0 && (
+                  <Box sx={{ mt: 1.5 }}>
+                    <Typography variant="caption" fontWeight={700} color="text.secondary" display="block" sx={{ mb: 0.8 }}>
+                      BẤM VÀO CÁC ĐIỂM MŨI TÊN GẦN ĐÂY ĐỂ XEM VÌ SAO ĐÓ LÀ ĐIỂM BUY / SELL:
+                    </Typography>
+                    <Stack direction="row" spacing={0.8} flexWrap="wrap" sx={{ gap: 0.8 }}>
+                      {(chartData.historicalMarkers || []).slice(-6).reverse().map((m, i) => {
+                        const active = selectedMarker && selectedMarker.time === m.time && selectedMarker.strategyKey === m.strategyKey;
+                        return (
+                          <Chip
+                            key={`${m.time}_${m.strategyKey}_${i}`}
+                            size="small"
+                            icon={m.side === 'BUY' ? <RiseOutlined /> : <FallOutlined />}
+                            label={`${m.side} @ ${fmtPrice(m.price, decimals)} (${fmtTimeVN(m.time)})`}
+                            color={m.side === 'BUY' ? 'success' : 'error'}
+                            variant={active ? 'filled' : 'outlined'}
+                            onClick={() => setSelectedMarker(active ? null : m)}
+                          />
+                        );
+                      })}
+                    </Stack>
+                    {selectedMarker && (
+                      <Alert severity={selectedMarker.side === 'BUY' ? 'success' : 'error'} sx={{ mt: 1.2 }}>
+                        <Typography variant="subtitle2" fontWeight={700}>
+                          Lý do {selectedMarker.side} ({selectedMarker.shortName}) tại {fmtPrice(selectedMarker.price, decimals)}:
+                        </Typography>
+                        <Typography variant="body2">{selectedMarker.reason}</Typography>
+                        <Typography variant="caption" display="block" sx={{ mt: 0.4 }}>
+                          SL gợi ý: {fmtPrice(selectedMarker.stopLoss, decimals)} • TP gợi ý: {fmtPrice(selectedMarker.takeProfit, decimals)} (đã vẽ trên biểu đồ)
+                        </Typography>
+                      </Alert>
+                    )}
+                  </Box>
+                )}
+              </MainCard>
+            </Grid>
+
+            {/* RIGHT: CLEAN MENTOR SUMMARY + 0.01 LOT PRACTICE */}
+            <Grid size={{ xs: 12, lg: 4 }}>
+              <MainCard content={false} sx={{ p: 2, height: '100%', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <Box>
+                  <Typography variant="h5" fontWeight={700}>
+                    Góc nhìn Mentor ({selectedSymbol})
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Tóm tắt dễ hiểu trước khi anh quyết định tập bấm lệnh
+                  </Typography>
+                </Box>
+
+                {/* 3-POINT PLAIN-VIETNAMESE DIAGNOSIS */}
+                <Stack spacing={1.2}>
+                  <Box sx={{ p: 1.4, borderRadius: 1.5, border: `1px solid ${theme.palette.divider}` }}>
+                    <Typography variant="caption" color="text.secondary">1. XU HƯỚNG CHÍNH</Typography>
+                    <Typography variant="subtitle1" fontWeight={700} color={trendState.color}>
+                      {trendState.label}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      {trendState.hint}
+                    </Typography>
+                  </Box>
+
+                  <Box sx={{ p: 1.4, borderRadius: 1.5, border: `1px solid ${theme.palette.divider}` }}>
+                    <Typography variant="caption" color="text.secondary">2. HAI MỐC CẢN QUAN TRỌNG</Typography>
+                    <Stack direction="row" justifyContent="space-between" sx={{ mt: 0.5 }}>
+                      <Box>
+                        <Typography variant="caption" color="text.secondary" display="block">Sàn Hỗ trợ (dễ bật lên)</Typography>
+                        <Typography variant="subtitle2" fontWeight={700} color="success.main">
+                          {fmtPrice(latestInd.nearestSupport, decimals)}
+                        </Typography>
+                      </Box>
+                      <Box textAlign="right">
+                        <Typography variant="caption" color="text.secondary" display="block">Trần Kháng cự (dễ quay đầu)</Typography>
+                        <Typography variant="subtitle2" fontWeight={700} color="error.main">
+                          {fmtPrice(latestInd.nearestResistance, decimals)}
+                        </Typography>
+                      </Box>
                     </Stack>
                   </Box>
 
-                  {/* RISK / REWARD FOOTER */}
-                  {ev.riskUsd > 0 && (
-                    <Stack
-                      direction="row"
-                      justifyContent="space-between"
-                      flexWrap="wrap"
-                      sx={{ mt: 1.5, pt: 1.2, borderTop: `1px dashed ${theme.palette.divider}`, gap: 1 }}
-                    >
-                      <Typography variant="caption" color="text.secondary">
-                        Tại {acc.lot_size || '0.01'} Lot: SL ≈ <b style={{ color: '#ef4444' }}>-${ev.riskUsd.toFixed(2)}</b> • TP ≈ <b style={{ color: '#10b981' }}>+${ev.rewardUsd.toFixed(2)}</b>
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        R:R 1:{ev.rrRatio} • Spread ≈ ${ev.spreadUsd.toFixed(2)}
-                      </Typography>
+                  <Box
+                    sx={{
+                      p: 1.5,
+                      borderRadius: 1.5,
+                      border: `1px solid ${activeSignal ? (activeSignal.action === 'BUY' ? '#10b981' : '#ef4444') : theme.palette.divider}`,
+                      bgcolor: activeSignal ? alpha(activeSignal.action === 'BUY' ? '#10b981' : '#ef4444', isDark ? 0.1 : 0.05) : 'transparent'
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Typography variant="caption" color="text.secondary">3. TÍN HIỆU TỪ 4 CHIẾN LƯỢC</Typography>
+                      <Chip
+                        size="small"
+                        label={activeSignal ? `GỢI Ý ${activeSignal.action}` : 'NÊN CHỜ THÊM'}
+                        color={activeSignal ? (activeSignal.action === 'BUY' ? 'success' : 'error') : 'default'}
+                        sx={{ fontWeight: 700 }}
+                      />
                     </Stack>
+                    <Typography variant="body2" sx={{ mt: 0.8, lineHeight: 1.5 }}>
+                      {activeSignal
+                        ? `[${activeSignal.shortName}] ${activeSignal.summary}`
+                        : 'Hiện chưa có chiến lược nào hội tụ đủ điều kiện đẹp. Khi chưa rõ điểm vào, đứng ngoài quan sát cũng là một kỹ năng giữ tiền quan trọng.'}
+                    </Typography>
+                  </Box>
+                </Stack>
+
+                {/* OPTIONAL EXPANDABLE ACCORDION FOR DEEP CHECKLIST (KEEPS UI CLEAN!) */}
+                <Accordion variant="outlined" disableGutters sx={{ bgcolor: 'transparent', '&:before': { display: 'none' } }}>
+                  <AccordionSummary expandIcon={<DownOutlined />}>
+                    <Typography variant="caption" fontWeight={700}>
+                      Xem chi tiết checklist 4 chiến lược ({evaluations.length})
+                    </Typography>
+                  </AccordionSummary>
+                  <AccordionDetails sx={{ pt: 0 }}>
+                    <Stack spacing={1.2}>
+                      {evaluations.map((ev) => (
+                        <Box key={ev.strategyKey} sx={{ p: 1, borderRadius: 1, border: `1px solid ${theme.palette.divider}` }}>
+                          <Stack direction="row" justifyContent="space-between" alignItems="center">
+                            <Typography variant="caption" fontWeight={700}>{ev.shortName}</Typography>
+                            <Chip
+                              size="small"
+                              label={ev.action === 'HOLD' ? 'CHỜ' : ev.action}
+                              color={ev.action === 'BUY' ? 'success' : ev.action === 'SELL' ? 'error' : 'default'}
+                              sx={{ height: 18, fontSize: 10 }}
+                            />
+                          </Stack>
+                          <Stack spacing={0.3} sx={{ mt: 0.5 }}>
+                            {(ev.checklist || []).map((c, idx) => (
+                              <Stack key={idx} direction="row" spacing={0.6} alignItems="flex-start">
+                                {c.passed ? (
+                                  <CheckCircleOutlined style={{ color: '#10b981', fontSize: 12, marginTop: 2 }} />
+                                ) : (
+                                  <CloseCircleOutlined style={{ color: '#94a3b8', fontSize: 12, marginTop: 2 }} />
+                                )}
+                                <Typography variant="caption" color={c.passed ? 'text.primary' : 'text.secondary'}>
+                                  {c.label}
+                                </Typography>
+                              </Stack>
+                            ))}
+                          </Stack>
+                        </Box>
+                      ))}
+                    </Stack>
+                  </AccordionDetails>
+                </Accordion>
+
+                {/* PRACTICE ORDER BOX (0.01 LOT FIXED) */}
+                <Box sx={{ mt: 'auto', p: 1.6, borderRadius: 1.5, bgcolor: alpha(theme.palette.primary.main, isDark ? 0.1 : 0.05), border: `1px solid ${theme.palette.divider}` }}>
+                  <Typography variant="subtitle2" fontWeight={700}>
+                    Tập vào lệnh Demo (0.01 Lot)
+                  </Typography>
+                  {estRisk > 0 && (
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.3, mb: 1.2 }}>
+                      Tự cài sẵn SL/TP tỷ lệ 1 ăn 2: Nếu sai mất khoảng <b style={{ color: '#ef4444' }}>-${estRisk.toFixed(2)}</b> • Nếu đúng lời khoảng <b style={{ color: '#10b981' }}>+${estReward.toFixed(2)}</b>
+                    </Typography>
                   )}
+                  <Stack direction="row" spacing={1}>
+                    <Button
+                      fullWidth
+                      variant="contained"
+                      color="success"
+                      startIcon={<RiseOutlined />}
+                      disabled={ordering}
+                      onClick={() => handleManualOrder('BUY')}
+                    >
+                      MUA (BUY)
+                    </Button>
+                    <Button
+                      fullWidth
+                      variant="contained"
+                      color="error"
+                      startIcon={<FallOutlined />}
+                      disabled={ordering}
+                      onClick={() => handleManualOrder('SELL')}
+                    >
+                      BÁN (SELL)
+                    </Button>
+                  </Stack>
+
+                  <Divider sx={{ my: 1.2 }} />
+                  <FormControlLabel
+                    sx={{ m: 0 }}
+                    control={<Switch size="small" checked={Boolean(acc.is_bot_active)} onChange={handleToggleBot} disabled={toggling} color="success" />}
+                    label={
+                      <Typography variant="caption" color="text.secondary">
+                        {acc.is_bot_active ? 'Bot đang tự đánh mẫu (0.01 Lot) để anh học theo' : 'Đang tắt Bot (chỉ tự bấm tay luyện tập)'}
+                      </Typography>
+                    }
+                  />
+                </Box>
+              </MainCard>
+            </Grid>
+          </Grid>
+
+          {/* OPEN POSITIONS (CLEAN & ONLY EXPANDED WHEN ACTIVE) */}
+          <MainCard title={`Lệnh Demo đang mở (${positions.length}/4)`} sx={{ mb: 2 }}>
+            {positions.length === 0 ? (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>
+                Chưa có lệnh nào đang chạy. Anh có thể đọc nhanh Tab 2 (Học từ số 0) hoặc thử bấm MUA/BÁN 0.01 Lot để cảm nhận giá chạy thực tế.
+              </Typography>
+            ) : (
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Tài sản</TableCell>
+                      <TableCell>Chiều / Lot</TableCell>
+                      <TableCell align="right">Giá vào → Hiện tại</TableCell>
+                      <TableCell align="right">Cắt lỗ (SL) / Chốt lời (TP)</TableCell>
+                      <TableCell align="right">Lãi/Lỗ ($)</TableCell>
+                      <TableCell>Lý do vào lệnh</TableCell>
+                      <TableCell align="center">Đóng</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {positions.map((p) => {
+                      const dec = markets.find((m) => m.symbol === p.symbol)?.decimals ?? 2;
+                      const pnl = parseFloat(p.unrealized_pnl || 0);
+                      return (
+                        <TableRow key={p.id} hover onClick={() => setSelectedSymbol(p.symbol)} sx={{ cursor: 'pointer' }}>
+                          <TableCell>
+                            <Typography variant="subtitle2" fontWeight={700}>{p.symbol}</Typography>
+                            <Typography variant="caption" color="text.secondary">{fmtTimeVN(p.opened_at)}</Typography>
+                          </TableCell>
+                          <TableCell>
+                            <Chip size="small" label={`${p.side} ${p.lot_size}L`} color={p.side === 'BUY' ? 'success' : 'error'} />
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="caption">{fmtPrice(p.entry_price, dec)} → <b>{fmtPrice(p.current_price, dec)}</b></Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="caption" color="error.main" display="block">SL: {fmtPrice(p.stop_loss, dec)}</Typography>
+                            <Typography variant="caption" color="success.main" display="block">TP: {fmtPrice(p.take_profit, dec)}</Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="subtitle2" fontWeight={700} color={pnl >= 0 ? 'success.main' : 'error.main'}>
+                              {fmtUsd(pnl)}
+                            </Typography>
+                          </TableCell>
+                          <TableCell sx={{ maxWidth: 260 }}>
+                            <Typography variant="caption" color="text.secondary">{p.entry_reason}</Typography>
+                          </TableCell>
+                          <TableCell align="center" onClick={(e) => e.stopPropagation()}>
+                            <Button size="small" variant="outlined" color="error" disabled={closingId === p.id} onClick={() => handleClosePosition(p)}>
+                              Chốt
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </MainCard>
+
+          <Alert severity="info" icon={<InfoCircleOutlined />}>
+            Môi trường Demo học tập dùng giá trực tiếp từ thị trường và phí Spread ước tính theo Exness Standard (chưa bao gồm trượt giá giờ tin Mỹ). Mọi tín hiệu chỉ mang tính minh họa kiến thức, không phải lời khuyên đầu tư.
+          </Alert>
+        </Box>
+      )}
+
+      {/* ================================================= */}
+      {/* TAB 2: ACADEMY — LEARN FROM ZERO (6 LESSONS)      */}
+      {/* ================================================= */}
+      {mainTab === 1 && (
+        <CfdAcademyTab
+          strategies={dashboard?.strategies || []}
+          enabledStrategies={enabledStrategies}
+          onToggleStrategy={handleToggleStrategy}
+          onPracticeOnChart={({ showEma: e, showSR: sr, showMarkers: mk }) => {
+            setShowEma(Boolean(e));
+            setShowSR(Boolean(sr));
+            setShowMarkers(Boolean(mk));
+            setMainTab(0);
+          }}
+        />
+      )}
+
+      {/* ================================================= */}
+      {/* TAB 3: TRADING JOURNAL & DEMO STATISTICS          */}
+      {/* ================================================= */}
+      {mainTab === 2 && (
+        <Stack spacing={2}>
+          <Grid container spacing={2}>
+            {[
+              ['Vốn hiện tại (Equity)', `$${Number(acc.equity || 200).toFixed(2)}`, `Vốn gốc $${Number(acc.initial_balance || 200).toFixed(0)}`],
+              ['Lãi/Lỗ đã chốt', fmtUsd(acc.realized_pnl || 0), `Đang thả nổi: ${fmtUsd(acc.unrealized_pnl || 0)}`],
+              ['Tỷ lệ thắng (Win Rate)', `${winrate}%`, `${acc.winning_trades || 0} thắng / ${acc.losing_trades || 0} thua`],
+              ['Sụt giảm tối đa (Max DD)', `${Number(acc.max_drawdown_pct || 0).toFixed(2)}%`, 'Nên giữ dưới 15% để an toàn']
+            ].map(([title, val, sub]) => (
+              <Grid key={title} size={{ xs: 6, md: 3 }}>
+                <Card variant="outlined" sx={{ p: 2 }}>
+                  <Typography variant="caption" color="text.secondary">{title}</Typography>
+                  <Typography variant="h4" fontWeight={700} sx={{ mt: 0.4 }}>{val}</Typography>
+                  <Typography variant="caption" color="text.secondary">{sub}</Typography>
                 </Card>
               </Grid>
-            );
-          })}
-        </Grid>
-      </MainCard>
-
-      {/* OPEN POSITIONS TABLE */}
-      <MainCard title={`Vị thế CFD đang mở (${positions.length}/4)`} sx={{ mb: 2 }}>
-        {positions.length === 0 ? (
-          <Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>
-            Chưa có vị thế CFD nào đang mở. Auto Bot đang theo dõi 6 tài sản và sẽ tự động vào 0.01 Lot khi nến đóng thỏa đủ điều kiện chiến lược.
-          </Typography>
-        ) : (
-          <TableContainer>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Tài sản</TableCell>
-                  <TableCell>Chiều / Lot</TableCell>
-                  <TableCell>Chiến lược</TableCell>
-                  <TableCell align="right">Entry → Hiện tại</TableCell>
-                  <TableCell align="right">SL / TP</TableCell>
-                  <TableCell align="right">Margin</TableCell>
-                  <TableCell align="right">Lãi/Lỗ ($)</TableCell>
-                  <TableCell>Lý do vào lệnh</TableCell>
-                  <TableCell align="center">Thao tác</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {positions.map((p) => {
-                  const dec = markets.find((m) => m.symbol === p.symbol)?.decimals ?? 2;
-                  const pnl = parseFloat(p.unrealized_pnl || 0);
-                  return (
-                    <TableRow
-                      key={p.id}
-                      hover
-                      onClick={() => setSelectedSymbol(p.symbol)}
-                      sx={{ cursor: 'pointer' }}
-                    >
-                      <TableCell>
-                        <Typography variant="subtitle2" fontWeight={700}>{p.symbol}</Typography>
-                        <Typography variant="caption" color="text.secondary">{fmtTimeVN(p.opened_at)}</Typography>
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          size="small"
-                          label={`${p.side} ${p.lot_size}L`}
-                          color={p.side === 'BUY' ? 'success' : 'error'}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Typography variant="caption">{p.strategy_key} ({p.timeframe})</Typography>
-                      </TableCell>
-                      <TableCell align="right">
-                        <Typography variant="caption" display="block">
-                          {fmtPrice(p.entry_price, dec)} → <b>{fmtPrice(p.current_price, dec)}</b>
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="right">
-                        <Typography variant="caption" color="error.main" display="block">
-                          SL: {fmtPrice(p.stop_loss, dec)} {p.is_breakeven_triggered ? '(BE)' : ''}
-                        </Typography>
-                        <Typography variant="caption" color="success.main" display="block">
-                          TP: {fmtPrice(p.take_profit, dec)}
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="right">${Number(p.margin || 0).toFixed(2)}</TableCell>
-                      <TableCell align="right">
-                        <Typography variant="subtitle2" fontWeight={700} color={pnl >= 0 ? 'success.main' : 'error.main'}>
-                          {fmtUsd(pnl)}
-                        </Typography>
-                      </TableCell>
-                      <TableCell sx={{ maxWidth: 260 }}>
-                        <Typography variant="caption" color="text.secondary">{p.entry_reason}</Typography>
-                      </TableCell>
-                      <TableCell align="center" onClick={(e) => e.stopPropagation()}>
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="error"
-                          disabled={closingId === p.id}
-                          onClick={() => handleClosePosition(p)}
-                        >
-                          Đóng
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        )}
-      </MainCard>
-
-      {/* BOTTOM TABS: ORDER HISTORY / EQUITY CURVE / BOT LOGS */}
-      <MainCard content={false} sx={{ p: 2, mb: 2 }}>
-        <Tabs value={bottomTab} onChange={(_, v) => setBottomTab(v)} sx={{ mb: 2, borderBottom: `1px solid ${theme.palette.divider}` }}>
-          <Tab label={`Lịch sử lệnh đã đóng (${orders.length})`} />
-          <Tab label="Biểu đồ đường vốn (Equity Curve)" />
-          <Tab label={`Nhật ký hoạt động Bot (${logs.length})`} />
-        </Tabs>
-
-        {bottomTab === 0 && (
-          orders.length === 0 ? (
-            <Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>
-              Chưa có lệnh CFD nào đã đóng.
-            </Typography>
-          ) : (
-            <TableContainer>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Thời gian đóng</TableCell>
-                    <TableCell>Tài sản</TableCell>
-                    <TableCell>Chiều / Lot</TableCell>
-                    <TableCell align="right">Entry → Exit</TableCell>
-                    <TableCell align="right">Lãi/Lỗ ($)</TableCell>
-                    <TableCell>Lý do đóng</TableCell>
-                    <TableCell>Lý do vào lệnh</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {orders.map((o) => {
-                    const dec = markets.find((m) => m.symbol === o.symbol)?.decimals ?? 2;
-                    const pnl = parseFloat(o.realized_pnl || 0);
-                    return (
-                      <TableRow key={o.id} hover onClick={() => setSelectedSymbol(o.symbol)} sx={{ cursor: 'pointer' }}>
-                        <TableCell><Typography variant="caption">{fmtTimeVN(o.closed_at)}</Typography></TableCell>
-                        <TableCell><Typography variant="subtitle2" fontWeight={700}>{o.symbol}</Typography></TableCell>
-                        <TableCell>
-                          <Chip size="small" label={`${o.side} ${o.lot_size}L`} color={o.side === 'BUY' ? 'success' : 'error'} variant="outlined" />
-                        </TableCell>
-                        <TableCell align="right">
-                          <Typography variant="caption">{fmtPrice(o.entry_price, dec)} → {fmtPrice(o.exit_price, dec)}</Typography>
-                        </TableCell>
-                        <TableCell align="right">
-                          <Typography variant="subtitle2" fontWeight={700} color={pnl >= 0 ? 'success.main' : 'error.main'}>
-                            {fmtUsd(pnl)}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Chip
-                            size="small"
-                            label={o.exit_reason}
-                            color={o.exit_reason === 'TAKE_PROFIT' ? 'success' : o.exit_reason === 'STOP_LOSS' ? 'error' : 'default'}
-                          />
-                        </TableCell>
-                        <TableCell sx={{ maxWidth: 280 }}>
-                          <Typography variant="caption" color="text.secondary">{o.entry_reason}</Typography>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )
-        )}
-
-        {bottomTab === 1 && (
-          <Box sx={{ width: '100%', height: 260 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={equityHistory}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                <XAxis dataKey="time" tick={{ fontSize: 11 }} />
-                <YAxis domain={['auto', 'auto']} tick={{ fontSize: 11 }} />
-                <ReTooltip />
-                <Area type="monotone" dataKey="equity" name="Equity ($)" stroke="#10b981" fill="#10b98133" strokeWidth={2} />
-                <Area type="monotone" dataKey="balance" name="Balance ($)" stroke="#3b82f6" fill="transparent" strokeDasharray="4 4" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </Box>
-        )}
-
-        {bottomTab === 2 && (
-          <Stack spacing={0.8} sx={{ maxHeight: 300, overflowY: 'auto' }}>
-            {logs.map((lg) => (
-              <Box key={lg.id} sx={{ p: 1, borderRadius: 1, bgcolor: alpha(theme.palette.text.primary, 0.03) }}>
-                <Typography variant="caption" color="text.secondary">
-                  [{fmtTimeVN(lg.created_at)}] [{lg.symbol || 'SYSTEM'}] {lg.message}
-                </Typography>
-              </Box>
             ))}
-          </Stack>
-        )}
-      </MainCard>
+          </Grid>
 
-      {/* RISK & ASSUMPTION DISCLAIMER */}
-      <Alert severity="info" icon={<InfoCircleOutlined />}>
-        Giả định mô phỏng Exness MT5 Demo: Dữ liệu nến lấy từ nguồn thị trường chuẩn (độ trễ nhẹ so với tick sàn thật), phí Spread ước tính theo mức Exness Standard (chưa bao gồm trượt giá giờ tin mạnh Mỹ như CPI/Non-Farm và phí qua đêm Swap). Tín hiệu trên biểu đồ phục vụ nghiên cứu chiến lược và kiểm thử kỷ luật quản trị rủi ro 0.01 Lot — không phải lời khuyên đầu tư tài chính.
-      </Alert>
+          <MainCard title="Đường cong vốn Demo ($200)">
+            <Box sx={{ width: '100%', height: 220 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={equityHistory}>
+                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                  <XAxis dataKey="time" tick={{ fontSize: 11 }} />
+                  <YAxis domain={['auto', 'auto']} tick={{ fontSize: 11 }} />
+                  <ReTooltip />
+                  <Area type="monotone" dataKey="equity" name="Vốn ($)" stroke="#10b981" fill="#10b98133" strokeWidth={2} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </Box>
+          </MainCard>
+
+          <MainCard title={`Nhật ký các lệnh đã đóng (${orders.length}) — Bấm vào lệnh để xem lại biểu đồ`}>
+            {orders.length === 0 ? (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>
+                Chưa có lệnh nào đã đóng. Khi các lệnh Demo đóng (chạm SL/TP hoặc đóng tay), lịch sử sẽ được ghi lại tại đây để anh rút kinh nghiệm.
+              </Typography>
+            ) : (
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Thời gian</TableCell>
+                      <TableCell>Tài sản</TableCell>
+                      <TableCell>Chiều / Lot</TableCell>
+                      <TableCell align="right">Giá vào → Đóng</TableCell>
+                      <TableCell align="right">Kết quả ($)</TableCell>
+                      <TableCell>Trạng thái</TableCell>
+                      <TableCell>Bài học / Lý do vào lệnh</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {orders.map((o) => {
+                      const dec = markets.find((m) => m.symbol === o.symbol)?.decimals ?? 2;
+                      const pnl = parseFloat(o.realized_pnl || 0);
+                      return (
+                        <TableRow
+                          key={o.id}
+                          hover
+                          sx={{ cursor: 'pointer' }}
+                          onClick={() => {
+                            setSelectedSymbol(o.symbol);
+                            setMainTab(0);
+                          }}
+                        >
+                          <TableCell><Typography variant="caption">{fmtTimeVN(o.closed_at)}</Typography></TableCell>
+                          <TableCell><Typography variant="subtitle2" fontWeight={700}>{o.symbol}</Typography></TableCell>
+                          <TableCell>
+                            <Chip size="small" label={`${o.side} ${o.lot_size}L`} color={o.side === 'BUY' ? 'success' : 'error'} variant="outlined" />
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="caption">{fmtPrice(o.entry_price, dec)} → {fmtPrice(o.exit_price, dec)}</Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="subtitle2" fontWeight={700} color={pnl >= 0 ? 'success.main' : 'error.main'}>
+                              {fmtUsd(pnl)}
+                            </Typography>
+                          </TableCell>
+                          <TableCell>
+                            <Chip
+                              size="small"
+                              label={o.exit_reason === 'TAKE_PROFIT' ? 'Chốt lời' : o.exit_reason === 'STOP_LOSS' ? 'Cắt lỗ' : o.exit_reason}
+                              color={o.exit_reason === 'TAKE_PROFIT' ? 'success' : o.exit_reason === 'STOP_LOSS' ? 'error' : 'default'}
+                            />
+                          </TableCell>
+                          <TableCell sx={{ maxWidth: 280 }}>
+                            <Typography variant="caption" color="text.secondary">{o.entry_reason}</Typography>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </MainCard>
+        </Stack>
+      )}
 
       {/* CONFIRM DIALOG */}
       <Dialog open={confirmDialog.open} onClose={() => setConfirmDialog((p) => ({ ...p, open: false }))}>

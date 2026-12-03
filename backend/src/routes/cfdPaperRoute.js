@@ -4,6 +4,7 @@ const controller = require('../controller/cfdPaperController');
 
 router.get('/dashboard', controller.getDashboard);
 router.get('/chart', controller.getChart);
+router.get('/ticks', controller.getTicks);
 router.post('/toggle', controller.toggleBot);
 router.post('/settings', controller.updateSettings);
 router.post('/order', controller.openManualOrder);
