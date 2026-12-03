@@ -449,21 +449,57 @@ export default function ChartPracticePage() {
       }
     }
 
-    // BUY/SELL suggestion arrows
+    // Markers: ALWAYS show user's own open/closed entry arrows; toggle strategy hint arrows via showMarkers
     if (markersPluginRef.current) {
-      if (!showMarkers) {
-        markersPluginRef.current.setMarkers([]);
-      } else {
-        const markers = (chartData.historicalMarkers || []).map((m) => ({
-          time: m.time,
-          position: m.side === 'BUY' ? 'belowBar' : 'aboveBar',
-          color: m.side === 'BUY' ? '#10b981' : '#ef4444',
-          shape: m.side === 'BUY' ? 'arrowUp' : 'arrowDown',
-          text: m.side
-        }));
-        markers.sort((a, b) => a.time - b.time);
-        markersPluginRef.current.setMarkers(markers);
+      const markers = [];
+
+      if (showMarkers) {
+        (chartData.historicalMarkers || []).forEach((m) => {
+          markers.push({
+            time: m.time,
+            position: m.side === 'BUY' ? 'belowBar' : 'aboveBar',
+            color: m.side === 'BUY' ? '#10b981' : '#ef4444',
+            shape: m.side === 'BUY' ? 'arrowUp' : 'arrowDown',
+            text: m.side
+          });
+        });
       }
+
+      // Closed manual trades on this symbol
+      (chartData.tradeMarkers || []).forEach((t) => {
+        const pnlStr = `${t.realizedPnl >= 0 ? '+' : ''}$${Number(t.realizedPnl || 0).toFixed(1)}`;
+        markers.push({
+          time: t.time,
+          position: t.side === 'BUY' ? 'belowBar' : 'aboveBar',
+          color: '#f59e0b',
+          shape: t.side === 'BUY' ? 'arrowUp' : 'arrowDown',
+          size: 1.5,
+          text: `TAY ${t.side} (${pnlStr})`
+        });
+      });
+
+      // Currently open manual trade entry arrow on exact entry candle
+      if (openPos && openPos.opened_at && chartData.candles.length > 0) {
+        const openTs = Math.floor(new Date(openPos.opened_at).getTime() / 1000);
+        let snappedTime = chartData.candles[chartData.candles.length - 1].time;
+        for (let i = chartData.candles.length - 1; i >= 0; i--) {
+          if (chartData.candles[i].time <= openTs) {
+            snappedTime = chartData.candles[i].time;
+            break;
+          }
+        }
+        markers.push({
+          time: snappedTime,
+          position: openPos.side === 'BUY' ? 'belowBar' : 'aboveBar',
+          color: '#38bdf8',
+          shape: openPos.side === 'BUY' ? 'arrowUp' : 'arrowDown',
+          size: 2,
+          text: `ĐÃ VÀO ${openPos.side}`
+        });
+      }
+
+      markers.sort((a, b) => a.time - b.time);
+      markersPluginRef.current.setMarkers(markers);
     }
 
     chart.timeScale().fitContent();
