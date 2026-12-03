@@ -1,0 +1,772 @@
+const axios = require('axios');
+const cfdPaperDao = require('../dao/cfdPaperDao');
+const cfdStrategyService = require('./cfdStrategyService');
+
+const MAX_OPEN_POSITIONS = 4;
+const SL_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes cooldown after SL
+const MAX_SINGLE_SL_USD = 12.0; // Max $12 risk per 0.01 lot trade on $200 account
+const MIN_FREE_MARGIN_USD = 30.0;
+
+class CfdPaperEngine {
+  constructor() {
+    this.accountId = cfdPaperDao.DEFAULT_ACCOUNT_ID;
+    this.candleCache = {}; // { `${symbol}_${tf}`: { candles, fetchedAt, prevClose } }
+    this.latestPrices = {}; // { symbol: { price, changePct, updatedAt } }
+    this.lastProcessedCandleTime = {}; // { `${symbol}_${tf}`: unixSeconds }
+    this.slCooldowns = {}; // { symbol: expireMs }
+    this.pollTimer = null;
+    this.snapshotTimer = null;
+    this.isPolling = false;
+  }
+
+  async init() {
+    console.log('[CfdEngine] Initializing Exness MT5 CFD Paper Trading Engine ($200, 0.01 Lot)...');
+    await cfdPaperDao.initCfdPaperTables();
+
+    // Warm up initial 15m & 1h candles in background so server startup isn't blocked
+    this.pollMarketAndRun().catch((err) => {
+      console.warn('[CfdEngine] Initial poll warning:', err.message);
+    });
+
+    // Poll every 45 seconds for live prices, SL/TP, and closed candles
+    this.pollTimer = setInterval(() => {
+      this.pollMarketAndRun().catch((err) => {
+        console.warn('[CfdEngine] Poll error:', err.message);
+      });
+    }, 45 * 1000);
+    if (this.pollTimer.unref) this.pollTimer.unref();
+
+    // Save equity snapshot every 15 minutes
+    this.snapshotTimer = setInterval(() => {
+      this.recordEquitySnapshot().catch(() => {});
+    }, 15 * 60 * 1000);
+    if (this.snapshotTimer.unref) this.snapshotTimer.unref();
+
+    console.log('[CfdEngine] Exness CFD Paper Engine started.');
+  }
+
+  async fetchYahooCandles(symbol, timeframe = '15m') {
+    const spec = cfdStrategyService.getInstrumentSpec(symbol);
+    const cacheKey = `${symbol}_${timeframe}`;
+    const cached = this.candleCache[cacheKey];
+    const ttlMs = timeframe === '15m' ? 35 * 1000 : 4 * 60 * 1000;
+
+    if (cached && Date.now() - cached.fetchedAt < ttlMs && cached.candles.length > 0) {
+      return cached.candles;
+    }
+
+    const yahooInterval = timeframe === '15m' ? '15m' : '1h';
+    const yahooRange = timeframe === '15m' ? '5d' : '1mo';
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(spec.yahooTicker)}?interval=${yahooInterval}&range=${yahooRange}`;
+
+    try {
+      const res = await axios.get(url, {
+        timeout: 8000,
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      });
+      const result = res.data?.chart?.result?.[0];
+      const meta = result?.meta || {};
+      const timestamps = result?.timestamp || [];
+      const quote = result?.indicators?.quote?.[0] || {};
+
+      const seen = new Set();
+      const rawCandles = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const t = Number(timestamps[i]);
+        const o = Number(quote.open?.[i]);
+        const h = Number(quote.high?.[i]);
+        const l = Number(quote.low?.[i]);
+        const c = Number(quote.close?.[i]);
+        const v = Number(quote.volume?.[i] || 0);
+        if (!Number.isFinite(t) || !Number.isFinite(o) || !Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(c)) {
+          continue;
+        }
+        if (o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+        if (seen.has(t)) continue;
+        seen.add(t);
+        rawCandles.push({
+          time: t,
+          open: cfdStrategyService.roundPrice(o, symbol),
+          high: cfdStrategyService.roundPrice(h, symbol),
+          low: cfdStrategyService.roundPrice(l, symbol),
+          close: cfdStrategyService.roundPrice(c, symbol),
+          volume: Number.isFinite(v) ? v : 0
+        });
+      }
+
+      rawCandles.sort((a, b) => a.time - b.time);
+
+      const finalCandles = timeframe === '4h' ? this.aggregateTo4h(rawCandles, symbol) : rawCandles;
+      if (finalCandles.length > 0) {
+        const latestPrice = Number.isFinite(Number(meta.regularMarketPrice))
+          ? cfdStrategyService.roundPrice(meta.regularMarketPrice, symbol)
+          : finalCandles[finalCandles.length - 1].close;
+        const prevClose = Number(meta.previousClose || meta.chartPreviousClose || finalCandles[0].open);
+        const changePct = prevClose > 0 ? Number((((latestPrice - prevClose) / prevClose) * 100).toFixed(2)) : 0;
+
+        this.candleCache[cacheKey] = {
+          candles: finalCandles,
+          fetchedAt: Date.now(),
+          prevClose
+        };
+
+        if (timeframe === '15m' || !this.latestPrices[symbol]) {
+          this.latestPrices[symbol] = {
+            price: latestPrice,
+            changePct,
+            updatedAt: new Date().toISOString()
+          };
+        }
+        return finalCandles;
+      }
+    } catch (err) {
+      if (cached && cached.candles.length > 0) {
+        return cached.candles;
+      }
+      console.warn(`[CfdEngine] Fetch ${symbol} (${timeframe}) failed: ${err.message}`);
+    }
+
+    return cached?.candles || [];
+  }
+
+  aggregateTo4h(hourlyCandles, symbol) {
+    if (!hourlyCandles || hourlyCandles.length === 0) return [];
+    const buckets = new Map();
+    const FOUR_HOURS = 4 * 3600;
+    for (const c of hourlyCandles) {
+      const bucketTime = Math.floor(c.time / FOUR_HOURS) * FOUR_HOURS;
+      const existing = buckets.get(bucketTime);
+      if (!existing) {
+        buckets.set(bucketTime, {
+          time: bucketTime,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+          volume: c.volume
+        });
+      } else {
+        existing.high = cfdStrategyService.roundPrice(Math.max(existing.high, c.high), symbol);
+        existing.low = cfdStrategyService.roundPrice(Math.min(existing.low, c.low), symbol);
+        existing.close = c.close;
+        existing.volume += c.volume;
+      }
+    }
+    return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
+  }
+
+  async pollMarketAndRun() {
+    if (this.isPolling) return;
+    this.isPolling = true;
+    try {
+      const account = await cfdPaperDao.getAccount(this.accountId);
+      if (!account) return;
+
+      const symbols = account.tracked_symbols || cfdPaperDao.DEFAULT_SYMBOLS;
+      const activeTf = account.active_timeframe || '15m';
+
+      // 1. Fetch 15m candles (always needed for live prices & SL/TP)
+      await Promise.all(symbols.map((sym) => this.fetchYahooCandles(sym, '15m')));
+      if (activeTf !== '15m') {
+        await Promise.all(symbols.map((sym) => this.fetchYahooCandles(sym, activeTf)));
+      }
+
+      // 2. Update open positions & check SL/TP/Breakeven
+      await this.updateOpenPositionsAndRisk(account);
+
+      // 3. Evaluate strategies on new closed candles if bot is active
+      if (account.is_bot_active) {
+        await this.scanAndExecuteSignals(account, symbols, activeTf);
+      }
+    } finally {
+      this.isPolling = false;
+    }
+  }
+
+  async updateOpenPositionsAndRisk(account) {
+    const positions = await cfdPaperDao.getOpenPositions(this.accountId);
+    let totalUnrealized = 0;
+
+    for (const pos of positions) {
+      const liveInfo = this.latestPrices[pos.symbol];
+      if (!liveInfo || !liveInfo.price) {
+        totalUnrealized += parseFloat(pos.unrealized_pnl || 0);
+        continue;
+      }
+
+      const currentPrice = liveInfo.price;
+      const entryPrice = parseFloat(pos.entry_price);
+      const stopLoss = parseFloat(pos.stop_loss);
+      const takeProfit = parseFloat(pos.take_profit);
+      const lotSize = parseFloat(pos.lot_size || 0.01);
+      const spreadCost = parseFloat(pos.spread_cost || 0);
+
+      const grossPnl = cfdStrategyService.calculateCfdPnlUsd(pos.symbol, pos.side, entryPrice, currentPrice, lotSize);
+      const netPnl = Number((grossPnl - spreadCost).toFixed(4));
+
+      // Check SL / TP hit
+      let exitReason = null;
+      let exitPrice = currentPrice;
+      if (pos.side === 'BUY') {
+        if (currentPrice <= stopLoss) {
+          exitReason = pos.is_breakeven_triggered ? 'BREAKEVEN' : 'STOP_LOSS';
+          exitPrice = stopLoss;
+        } else if (currentPrice >= takeProfit) {
+          exitReason = 'TAKE_PROFIT';
+          exitPrice = takeProfit;
+        }
+      } else {
+        if (currentPrice >= stopLoss) {
+          exitReason = pos.is_breakeven_triggered ? 'BREAKEVEN' : 'STOP_LOSS';
+          exitPrice = stopLoss;
+        } else if (currentPrice <= takeProfit) {
+          exitReason = 'TAKE_PROFIT';
+          exitPrice = takeProfit;
+        }
+      }
+
+      if (exitReason) {
+        await this.closePositionInternal(pos, exitPrice, exitReason);
+        continue;
+      }
+
+      // Auto Breakeven trailing when profit reaches 1.2R
+      const riskUsd = Math.abs(cfdStrategyService.calculateCfdPnlUsd(pos.symbol, pos.side, entryPrice, stopLoss, lotSize));
+      let updatedSl = stopLoss;
+      let beTriggered = Boolean(pos.is_breakeven_triggered);
+      if (!beTriggered && riskUsd > 0 && grossPnl >= riskUsd * 1.2) {
+        const spec = cfdStrategyService.getInstrumentSpec(pos.symbol);
+        const beOffset = spec.spread * 1.2;
+        updatedSl = cfdStrategyService.roundPrice(pos.side === 'BUY' ? entryPrice + beOffset : entryPrice - beOffset, pos.symbol);
+        beTriggered = true;
+        await cfdPaperDao.createLog(
+          this.accountId,
+          pos.symbol,
+          pos.strategy_key,
+          'INFO',
+          `Kéo SL về hòa vốn (Breakeven) lệnh ${pos.side} ${pos.symbol} tại ${updatedSl} sau khi lời +$${netPnl.toFixed(2)}.`
+        );
+      }
+
+      await cfdPaperDao.updatePosition(pos.id, {
+        current_price: currentPrice,
+        stop_loss: updatedSl,
+        unrealized_pnl: netPnl,
+        is_breakeven_triggered: beTriggered
+      });
+
+      totalUnrealized += netPnl;
+    }
+
+    const freshAcc = await cfdPaperDao.getAccount(this.accountId);
+    if (freshAcc) {
+      const balance = parseFloat(freshAcc.balance);
+      const equity = Number((balance + totalUnrealized).toFixed(2));
+      const peakEquity = Math.max(parseFloat(freshAcc.peak_equity || balance), equity);
+      const currentDd = peakEquity > 0 ? Number((((peakEquity - equity) / peakEquity) * 100).toFixed(2)) : 0;
+      const maxDrawdownPct = Math.max(parseFloat(freshAcc.max_drawdown_pct || 0), currentDd);
+
+      await cfdPaperDao.updateAccount(this.accountId, {
+        equity,
+        unrealized_pnl: Number(totalUnrealized.toFixed(2)),
+        peak_equity: peakEquity,
+        max_drawdown_pct: maxDrawdownPct
+      });
+    }
+  }
+
+  async scanAndExecuteSignals(account, symbols, activeTf) {
+    const enabledStrategies = account.enabled_strategies || cfdPaperDao.DEFAULT_STRATEGIES;
+    if (enabledStrategies.length === 0) return;
+
+    // Circuit Breaker: stop auto-opening if drawdown >= 20%
+    if (parseFloat(account.max_drawdown_pct || 0) >= 20.0) {
+      return;
+    }
+
+    const openPositions = await cfdPaperDao.getOpenPositions(this.accountId);
+    if (openPositions.length >= MAX_OPEN_POSITIONS) return;
+
+    const usedMargin = openPositions.reduce((s, p) => s + parseFloat(p.margin || 0), 0);
+    const equity = parseFloat(account.equity || account.balance);
+    if (equity - usedMargin < MIN_FREE_MARGIN_USD) return;
+
+    const lotSize = parseFloat(account.lot_size || 0.01);
+    const leverage = parseInt(account.leverage || 200, 10);
+
+    for (const sym of symbols) {
+      if (openPositions.some((p) => p.symbol === sym)) continue;
+
+      const candles = this.candleCache[`${sym}_${activeTf}`]?.candles || [];
+      if (candles.length < 55) continue;
+
+      // Use the last COMPLETED candle (candles.length - 2) to avoid repainting
+      const closedCandles = candles.slice(0, -1);
+      if (closedCandles.length < 55) continue;
+
+      const lastClosedTime = closedCandles[closedCandles.length - 1].time;
+      const procKey = `${sym}_${activeTf}`;
+      if (this.lastProcessedCandleTime[procKey] === lastClosedTime) continue;
+      this.lastProcessedCandleTime[procKey] = lastClosedTime;
+
+      // Check 60-minute Cooldown after SL (RAM + DB)
+      const now = Date.now();
+      let cdExpire = this.slCooldowns[sym];
+      if (!cdExpire) {
+        const lastSl = await cfdPaperDao.getLastSlTime(this.accountId, sym);
+        if (lastSl && now - lastSl < SL_COOLDOWN_MS) {
+          cdExpire = lastSl + SL_COOLDOWN_MS;
+          this.slCooldowns[sym] = cdExpire;
+        }
+      }
+      if (cdExpire && now < cdExpire) continue;
+
+      const { evaluations } = cfdStrategyService.evaluateAllStrategies(sym, closedCandles, lotSize);
+      const triggered = evaluations
+        .filter((ev) => ev.action !== 'HOLD' && enabledStrategies.includes(ev.strategyKey))
+        .sort((a, b) => b.confidence - a.confidence);
+
+      if (triggered.length === 0) continue;
+
+      const best = triggered[0];
+      if (best.riskUsd > MAX_SINGLE_SL_USD) {
+        await cfdPaperDao.createLog(
+          this.accountId,
+          sym,
+          best.strategyKey,
+          'WARN',
+          `Bỏ qua ${best.action} ${sym}: rủi ro SL tại ${lotSize} lot ($${best.riskUsd}) vượt trần an toàn $${MAX_SINGLE_SL_USD}.`
+        );
+        continue;
+      }
+
+      const livePrice = this.latestPrices[sym]?.price || best.entryPrice;
+      const slOffset = Math.abs(best.entryPrice - best.stopLoss);
+      const tpOffset = Math.abs(best.takeProfit - best.entryPrice);
+      const entry = cfdStrategyService.roundPrice(livePrice, sym);
+      const sl = cfdStrategyService.roundPrice(best.action === 'BUY' ? entry - slOffset : entry + slOffset, sym);
+      const tp = cfdStrategyService.roundPrice(best.action === 'BUY' ? entry + tpOffset : entry - tpOffset, sym);
+
+      await this.openPositionInternal({
+        symbol: sym,
+        strategyKey: best.strategyKey,
+        timeframe: activeTf,
+        side: best.action,
+        lotSize,
+        leverage,
+        entryPrice: entry,
+        stopLoss: sl,
+        takeProfit: tp,
+        entryReason: `[${best.shortName} • ${activeTf}] ${best.summary}`
+      });
+
+      openPositions.push({ symbol: sym });
+      if (openPositions.length >= MAX_OPEN_POSITIONS) break;
+    }
+  }
+
+  async openPositionInternal({ symbol, strategyKey, timeframe, side, lotSize, leverage, entryPrice, stopLoss, takeProfit, entryReason }) {
+    const spec = cfdStrategyService.getInstrumentSpec(symbol);
+    const margin = cfdStrategyService.calculateCfdMarginUsd(symbol, entryPrice, lotSize, leverage);
+    const spreadCost = cfdStrategyService.calculateCfdSpreadCostUsd(symbol, entryPrice, lotSize);
+
+    const pos = await cfdPaperDao.createPosition({
+      accountId: this.accountId,
+      symbol,
+      strategyKey,
+      timeframe,
+      side,
+      lotSize,
+      contractSize: spec.contractSize,
+      entryPrice,
+      currentPrice: entryPrice,
+      stopLoss,
+      takeProfit,
+      spreadCost,
+      margin,
+      unrealizedPnl: -spreadCost,
+      entryReason
+    });
+
+    await cfdPaperDao.createLog(
+      this.accountId,
+      symbol,
+      strategyKey,
+      'TRADE',
+      `Mở lệnh ${side} ${symbol} (${lotSize} Lot) @ ${entryPrice} | SL: ${stopLoss} | TP: ${takeProfit} | Lý do: ${entryReason}`
+    );
+
+    return pos;
+  }
+
+  async closePositionInternal(pos, exitPrice, exitReason) {
+    const entryPrice = parseFloat(pos.entry_price);
+    const lotSize = parseFloat(pos.lot_size || 0.01);
+    const spreadCost = parseFloat(pos.spread_cost || 0);
+
+    const grossPnl = cfdStrategyService.calculateCfdPnlUsd(pos.symbol, pos.side, entryPrice, exitPrice, lotSize);
+    const netPnl = Number((grossPnl - spreadCost).toFixed(4));
+
+    const order = await cfdPaperDao.createOrder({
+      accountId: pos.account_id,
+      symbol: pos.symbol,
+      strategyKey: pos.strategy_key,
+      timeframe: pos.timeframe,
+      side: pos.side,
+      lotSize,
+      contractSize: parseFloat(pos.contract_size),
+      entryPrice,
+      exitPrice,
+      stopLoss: parseFloat(pos.stop_loss),
+      takeProfit: parseFloat(pos.take_profit),
+      spreadCost,
+      realizedPnl: netPnl,
+      entryReason: pos.entry_reason,
+      exitReason,
+      openedAt: pos.opened_at
+    });
+
+    await cfdPaperDao.deletePosition(pos.id);
+
+    if (exitReason === 'STOP_LOSS') {
+      this.slCooldowns[pos.symbol] = Date.now() + SL_COOLDOWN_MS;
+    } else if (netPnl > 0) {
+      delete this.slCooldowns[pos.symbol];
+    }
+
+    const account = await cfdPaperDao.getAccount(pos.account_id);
+    if (account) {
+      const newBalance = Number((parseFloat(account.balance) + netPnl).toFixed(2));
+      const newRealized = Number((parseFloat(account.realized_pnl) + netPnl).toFixed(2));
+      const totalTrades = account.total_trades + 1;
+      const winningTrades = netPnl > 0 ? account.winning_trades + 1 : account.winning_trades;
+      const losingTrades = netPnl <= 0 ? account.losing_trades + 1 : account.losing_trades;
+      const remainingPositions = await cfdPaperDao.getOpenPositions(pos.account_id);
+      const remUnrealized = remainingPositions.reduce((s, p) => s + parseFloat(p.unrealized_pnl || 0), 0);
+      const newEquity = Number((newBalance + remUnrealized).toFixed(2));
+      const peakEquity = Math.max(parseFloat(account.peak_equity || newBalance), newEquity);
+      const dd = peakEquity > 0 ? Number((((peakEquity - newEquity) / peakEquity) * 100).toFixed(2)) : 0;
+
+      await cfdPaperDao.updateAccount(pos.account_id, {
+        balance: newBalance,
+        equity: newEquity,
+        realized_pnl: newRealized,
+        unrealized_pnl: Number(remUnrealized.toFixed(2)),
+        total_trades: totalTrades,
+        winning_trades: winningTrades,
+        losing_trades: losingTrades,
+        peak_equity: peakEquity,
+        max_drawdown_pct: Math.max(parseFloat(account.max_drawdown_pct || 0), dd)
+      });
+
+      await cfdPaperDao.createEquitySnapshot(pos.account_id, newBalance, newEquity, dd);
+    }
+
+    await cfdPaperDao.createLog(
+      pos.account_id,
+      pos.symbol,
+      pos.strategy_key,
+      netPnl >= 0 ? 'SUCCESS' : 'WARN',
+      `Đóng lệnh ${pos.side} ${pos.symbol} (${exitReason}) @ ${exitPrice} | PnL: ${netPnl >= 0 ? '+' : ''}$${netPnl.toFixed(2)}`
+    );
+
+    return order;
+  }
+
+  async recordEquitySnapshot() {
+    const account = await cfdPaperDao.getAccount(this.accountId);
+    if (!account) return;
+    const balance = parseFloat(account.balance);
+    const equity = parseFloat(account.equity);
+    const peak = parseFloat(account.peak_equity || balance);
+    const dd = peak > 0 ? Number((((peak - equity) / peak) * 100).toFixed(2)) : 0;
+    await cfdPaperDao.createEquitySnapshot(this.accountId, balance, equity, dd);
+  }
+
+  // ==========================================
+  // PUBLIC API METHODS
+  // ==========================================
+
+  async getDashboardData() {
+    let account = await cfdPaperDao.getAccount(this.accountId);
+    if (!account) {
+      await cfdPaperDao.initCfdPaperTables();
+      account = await cfdPaperDao.getAccount(this.accountId);
+    }
+
+    const symbols = account.tracked_symbols || cfdPaperDao.DEFAULT_SYMBOLS;
+    const activeTf = account.active_timeframe || '15m';
+    const lotSize = parseFloat(account.lot_size || 0.01);
+
+    // Ensure at least initial cache is loaded
+    if (Object.keys(this.latestPrices).length === 0) {
+      await Promise.all(symbols.map((s) => this.fetchYahooCandles(s, '15m')));
+    }
+
+    const [positions, orders, equityHistory, logs] = await Promise.all([
+      cfdPaperDao.getOpenPositions(this.accountId),
+      cfdPaperDao.getOrderHistory(this.accountId, 50),
+      cfdPaperDao.getEquityHistory(this.accountId, 200),
+      cfdPaperDao.getLogs(this.accountId, 40)
+    ]);
+
+    const usedMargin = positions.reduce((s, p) => s + parseFloat(p.margin || 0), 0);
+    const equity = parseFloat(account.equity || account.balance);
+
+    // Build market overview cards with quick signal summary
+    const markets = symbols.map((sym) => {
+      const spec = cfdStrategyService.getInstrumentSpec(sym);
+      const live = this.latestPrices[sym];
+      const candles = this.candleCache[`${sym}_${activeTf}`]?.candles || this.candleCache[`${sym}_15m`]?.candles || [];
+      let topSignal = 'HOLD';
+      let topStrategy = null;
+      if (candles.length >= 55) {
+        const { evaluations } = cfdStrategyService.evaluateAllStrategies(sym, candles, lotSize);
+        const hit = evaluations.find((e) => e.action !== 'HOLD' && (account.enabled_strategies || []).includes(e.strategyKey));
+        if (hit) {
+          topSignal = hit.action;
+          topStrategy = hit.shortName;
+        }
+      }
+      const openPos = positions.find((p) => p.symbol === sym);
+      return {
+        ...spec,
+        price: live?.price || (candles.length ? candles[candles.length - 1].close : null),
+        changePct: live?.changePct ?? 0,
+        updatedAt: live?.updatedAt || null,
+        topSignal,
+        topStrategy,
+        hasOpenPosition: Boolean(openPos),
+        openSide: openPos?.side || null
+      };
+    });
+
+    return {
+      account: {
+        ...account,
+        used_margin: Number(usedMargin.toFixed(2)),
+        free_margin: Number(Math.max(0, equity - usedMargin).toFixed(2))
+      },
+      markets,
+      strategies: cfdStrategyService.CFD_STRATEGIES,
+      positions,
+      orders,
+      equityHistory,
+      logs
+    };
+  }
+
+  async getChartAnalysis(symbol = 'XAUUSD', timeframe = '15m', strategyFilter = 'ALL') {
+    const cleanSym = cfdStrategyService.CFD_INSTRUMENTS[symbol] ? symbol : 'XAUUSD';
+    const cleanTf = ['15m', '1h', '4h'].includes(timeframe) ? timeframe : '15m';
+
+    const account = await cfdPaperDao.getAccount(this.accountId);
+    const lotSize = parseFloat(account?.lot_size || 0.01);
+
+    const candles = await this.fetchYahooCandles(cleanSym, cleanTf);
+    const spec = cfdStrategyService.getInstrumentSpec(cleanSym);
+
+    if (!candles || candles.length === 0) {
+      return {
+        symbol: cleanSym,
+        timeframe: cleanTf,
+        spec,
+        candles: [],
+        overlays: {},
+        latestIndicators: {},
+        evaluations: [],
+        historicalMarkers: [],
+        tradeMarkers: [],
+        openPosition: null
+      };
+    }
+
+    const { indicators, evaluations } = cfdStrategyService.evaluateAllStrategies(cleanSym, candles, lotSize);
+    const historicalMarkers = cfdStrategyService.scanHistoricalSignals(cleanSym, candles, strategyFilter, lotSize);
+
+    const buildLineSeries = (arr) => {
+      const res = [];
+      for (let i = 0; i < candles.length; i++) {
+        if (arr[i] !== null && arr[i] !== undefined && Number.isFinite(arr[i])) {
+          res.push({ time: candles[i].time, value: cfdStrategyService.roundPrice(arr[i], cleanSym) });
+        }
+      }
+      return res;
+    };
+
+    const [openPositions, recentOrders] = await Promise.all([
+      cfdPaperDao.getOpenPositions(this.accountId),
+      cfdPaperDao.getOrderHistory(this.accountId, 30, cleanSym)
+    ]);
+
+    const openPosition = openPositions.find((p) => p.symbol === cleanSym) || null;
+    const minCandleTime = candles[0].time;
+    const tradeMarkers = recentOrders
+      .filter((o) => Math.floor(new Date(o.opened_at).getTime() / 1000) >= minCandleTime)
+      .map((o) => {
+        const openTs = Math.floor(new Date(o.opened_at).getTime() / 1000);
+        // Snap to nearest candle timestamp
+        let snapped = candles[candles.length - 1].time;
+        for (let i = candles.length - 1; i >= 0; i--) {
+          if (candles[i].time <= openTs) {
+            snapped = candles[i].time;
+            break;
+          }
+        }
+        return {
+          time: snapped,
+          side: o.side,
+          price: parseFloat(o.entry_price),
+          realizedPnl: parseFloat(o.realized_pnl),
+          strategyKey: o.strategy_key,
+          reason: o.entry_reason,
+          exitReason: o.exit_reason
+        };
+      });
+
+    return {
+      symbol: cleanSym,
+      timeframe: cleanTf,
+      spec,
+      candles,
+      overlays: {
+        ema21: buildLineSeries(indicators.series.ema21),
+        ema50: buildLineSeries(indicators.series.ema50),
+        ema200: buildLineSeries(indicators.series.ema200),
+        bbUpper: buildLineSeries(indicators.series.bb.upper),
+        bbMiddle: buildLineSeries(indicators.series.bb.middle),
+        bbLower: buildLineSeries(indicators.series.bb.lower),
+        supportLevels: indicators.latest.supportLevels,
+        resistanceLevels: indicators.latest.resistanceLevels
+      },
+      latestIndicators: {
+        close: indicators.latest.close,
+        ema21: indicators.latest.ema21 ? cfdStrategyService.roundPrice(indicators.latest.ema21, cleanSym) : null,
+        ema50: indicators.latest.ema50 ? cfdStrategyService.roundPrice(indicators.latest.ema50, cleanSym) : null,
+        ema200: indicators.latest.ema200 ? cfdStrategyService.roundPrice(indicators.latest.ema200, cleanSym) : null,
+        rsi: indicators.latest.rsi ? Number(indicators.latest.rsi.toFixed(1)) : null,
+        macd: indicators.latest.macd !== null ? Number(indicators.latest.macd.toFixed(4)) : null,
+        macdSignal: indicators.latest.macdSignal !== null ? Number(indicators.latest.macdSignal.toFixed(4)) : null,
+        macdHist: indicators.latest.macdHist !== null ? Number(indicators.latest.macdHist.toFixed(4)) : null,
+        adx: indicators.latest.adx,
+        atr: indicators.latest.atr ? cfdStrategyService.roundPrice(indicators.latest.atr, cleanSym) : null,
+        nearestSupport: indicators.latest.nearestSupport,
+        nearestResistance: indicators.latest.nearestResistance,
+        priceAction: indicators.latest.priceAction
+      },
+      evaluations,
+      historicalMarkers,
+      tradeMarkers,
+      openPosition
+    };
+  }
+
+  async toggleBot(isActive) {
+    const account = await cfdPaperDao.updateAccount(this.accountId, { is_bot_active: Boolean(isActive) });
+    await cfdPaperDao.createLog(
+      this.accountId,
+      'SYSTEM',
+      'SYSTEM',
+      'INFO',
+      `Exness CFD Auto Bot đã được ${isActive ? 'BẬT' : 'TẮT'}.`
+    );
+    return account;
+  }
+
+  async updateSettings({ enabledStrategies, activeTimeframe, lotSize, leverage, balance }) {
+    const updates = {};
+    if (Array.isArray(enabledStrategies)) {
+      const validKeys = new Set(cfdStrategyService.CFD_STRATEGIES.map((s) => s.key));
+      updates.enabled_strategies = enabledStrategies.filter((k) => validKeys.has(k));
+    }
+    if (activeTimeframe && ['15m', '1h', '4h'].includes(activeTimeframe)) {
+      updates.active_timeframe = activeTimeframe;
+    }
+    if (lotSize !== undefined && !isNaN(parseFloat(lotSize))) {
+      // Cap safe lot size between 0.01 and 0.05 to keep $200 account protected
+      updates.lot_size = Math.min(0.05, Math.max(0.01, Number(parseFloat(lotSize).toFixed(2))));
+    }
+    if (leverage !== undefined && !isNaN(parseInt(leverage, 10))) {
+      updates.leverage = Math.min(500, Math.max(50, parseInt(leverage, 10)));
+    }
+    if (balance !== undefined && !isNaN(parseFloat(balance))) {
+      const newBal = Math.max(50, parseFloat(balance));
+      updates.balance = newBal;
+      updates.equity = newBal;
+      updates.initial_balance = newBal;
+      updates.peak_equity = newBal;
+    }
+
+    const account = await cfdPaperDao.updateAccount(this.accountId, updates);
+    await cfdPaperDao.createLog(
+      this.accountId,
+      'SYSTEM',
+      'SYSTEM',
+      'INFO',
+      `Cập nhật cấu hình CFD: Khung ${account.active_timeframe} | ${account.lot_size} Lot | 1:${account.leverage} | ${(account.enabled_strategies || []).length} chiến lược bật.`
+    );
+    return account;
+  }
+
+  async placeManualOrder({ symbol, side, timeframe = '15m', strategyKey = 'MANUAL_DEMO', entryReason = '' }) {
+    const cleanSym = cfdStrategyService.CFD_INSTRUMENTS[symbol] ? symbol : null;
+    if (!cleanSym) throw new Error('Tài sản CFD không hợp lệ');
+    const cleanSide = side === 'SELL' ? 'SELL' : 'BUY';
+
+    const account = await cfdPaperDao.getAccount(this.accountId);
+    const openPositions = await cfdPaperDao.getOpenPositions(this.accountId);
+    if (openPositions.some((p) => p.symbol === cleanSym)) {
+      throw new Error(`Đang có vị thế mở trên ${cleanSym}. Hãy đóng lệnh cũ trước khi vào thêm.`);
+    }
+    if (openPositions.length >= MAX_OPEN_POSITIONS) {
+      throw new Error(`Đã đạt giới hạn tối đa ${MAX_OPEN_POSITIONS} lệnh mở đồng thời để bảo vệ tài khoản $200.`);
+    }
+
+    const candles = await this.fetchYahooCandles(cleanSym, timeframe);
+    if (!candles || candles.length < 20) {
+      throw new Error('Không lấy được dữ liệu giá trực tiếp cho ' + cleanSym);
+    }
+
+    const lotSize = parseFloat(account.lot_size || 0.01);
+    const leverage = parseInt(account.leverage || 200, 10);
+    const { indicators } = cfdStrategyService.evaluateAllStrategies(cleanSym, candles, lotSize);
+    const livePrice = this.latestPrices[cleanSym]?.price || candles[candles.length - 1].close;
+    const entry = cfdStrategyService.roundPrice(livePrice, cleanSym);
+    const rawSl = (indicators.latest.atr || entry * 0.004) * 1.5;
+    const spec = cfdStrategyService.getInstrumentSpec(cleanSym);
+    const slDist = Math.min(spec.maxSlDist, Math.max(spec.minSlDist, rawSl));
+    const sl = cfdStrategyService.roundPrice(cleanSide === 'BUY' ? entry - slDist : entry + slDist, cleanSym);
+    const tp = cfdStrategyService.roundPrice(cleanSide === 'BUY' ? entry + slDist * 2.0 : entry - slDist * 2.0, cleanSym);
+
+    const pos = await this.openPositionInternal({
+      symbol: cleanSym,
+      strategyKey,
+      timeframe,
+      side: cleanSide,
+      lotSize,
+      leverage,
+      entryPrice: entry,
+      stopLoss: sl,
+      takeProfit: tp,
+      entryReason: entryReason || `Lệnh luyện tập thủ công ${cleanSide} ${lotSize} Lot (ATR SL/TP chuẩn 1:2)`
+    });
+
+    await this.updateOpenPositionsAndRisk(account);
+    return pos;
+  }
+
+  async closePositionManually(positionId) {
+    const pos = await cfdPaperDao.getPositionById(positionId);
+    if (!pos) throw new Error('Không tìm thấy vị thế CFD cần đóng');
+    const livePrice = this.latestPrices[pos.symbol]?.price || parseFloat(pos.current_price);
+    return this.closePositionInternal(pos, livePrice, 'MANUAL_CLOSE');
+  }
+
+  async resetAccount(initialBalance = 200.0, lotSize = 0.01, leverage = 200) {
+    this.slCooldowns = {};
+    this.lastProcessedCandleTime = {};
+    return cfdPaperDao.resetAccount(this.accountId, initialBalance, lotSize, leverage);
+  }
+}
+
+module.exports = new CfdPaperEngine();

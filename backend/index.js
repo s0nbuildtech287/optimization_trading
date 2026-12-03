@@ -89,6 +89,7 @@ app.use("/api/lot-threshold", lotThresholdRoute);
 app.use("/api", require("./src/routes/notificationRoute"));
 app.use("/api/mt5-optimization", require("./src/routes/mt5OptimizationRoute"));
 app.use("/api/paper-trade", require("./src/routes/paperTradeRoute"));
+app.use("/api/cfd-trade", require("./src/routes/cfdPaperRoute"));
 
 const seedDefaultAdmin = async () => {
   try {
@@ -150,6 +151,7 @@ async function initializeDatabase() {
     await require("./src/dao/notificationDAO").initNotificationTable();
     await opDao.createBacktestIndexes();
     await require("./src/service/paperTradeEngine").init();
+    await require("./src/service/cfdPaperEngine").init();
 
     // Clear tÃ¡ÂºÂ¥t cÃ¡ÂºÂ£ cache khi khÃ¡Â»Å¸i Ã„â€˜Ã¡Â»â„¢ng server
     console.log("[CACHE] Clearing all caches on server startup...");

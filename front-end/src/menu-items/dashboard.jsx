@@ -99,6 +99,14 @@ const dashboard = {
           url: '/auto-trade/lab',
           icon: icons.ExperimentOutlined,
           breadcrumbs: false
+        },
+        {
+          id: 'auto-trade-cfd',
+          title: 'Exness CFD (MT5)',
+          type: 'item',
+          url: '/auto-trade/cfd',
+          icon: icons.LineChartOutlined,
+          breadcrumbs: false
         }
       ]
     },
