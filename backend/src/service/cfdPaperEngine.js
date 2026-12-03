@@ -269,6 +269,41 @@ class CfdPaperEngine {
       return cached.candles;
     }
 
+    // For BTCUSD / ETHUSD, fetch directly from Binance REST so candles match Binance WS ticks 100%
+    if (symbol === 'BTCUSD' || symbol === 'ETHUSD') {
+      const binSym = symbol === 'BTCUSD' ? 'BTCUSDT' : 'ETHUSDT';
+      const binInt = ['5m', '15m', '1h', '4h'].includes(timeframe) ? timeframe : '15m';
+      try {
+        const res = await axios.get(`https://api4.binance.com/api/v3/klines?symbol=${binSym}&interval=${binInt}&limit=250`, { timeout: 6000 });
+        if (Array.isArray(res.data) && res.data.length > 0) {
+          const finalCandles = res.data.map((k) => ({
+            time: Math.floor(Number(k[0]) / 1000),
+            open: cfdStrategyService.roundPrice(parseFloat(k[1]), symbol),
+            high: cfdStrategyService.roundPrice(parseFloat(k[2]), symbol),
+            low: cfdStrategyService.roundPrice(parseFloat(k[3]), symbol),
+            close: cfdStrategyService.roundPrice(parseFloat(k[4]), symbol),
+            volume: parseFloat(k[5]) || 0
+          }));
+          const latestPrice = finalCandles[finalCandles.length - 1].close;
+          const prevClose = finalCandles[0].open;
+          const changePct = prevClose > 0 ? Number((((latestPrice - prevClose) / prevClose) * 100).toFixed(2)) : 0;
+          this.candleCache[cacheKey] = { candles: finalCandles, fetchedAt: Date.now(), prevClose };
+          if (timeframe === '15m' || !this.latestPrices[symbol]) {
+            const prev = this.latestPrices[symbol] || {};
+            this.latestPrices[symbol] = {
+              ...prev,
+              price: prev.source === 'BINANCE_WS' && prev.price ? prev.price : latestPrice,
+              changePct,
+              updatedAt: new Date().toISOString()
+            };
+          }
+          return finalCandles;
+        }
+      } catch (err) {
+        // fallback to Yahoo below
+      }
+    }
+
     const yahooInterval = timeframe === '5m' ? '5m' : timeframe === '15m' ? '15m' : '1h';
     const yahooRange = timeframe === '5m' ? '2d' : timeframe === '15m' ? '5d' : '1mo';
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(spec.yahooTicker)}?interval=${yahooInterval}&range=${yahooRange}`;

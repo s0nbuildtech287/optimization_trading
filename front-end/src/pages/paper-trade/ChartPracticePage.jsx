@@ -52,6 +52,7 @@ import {
 } from 'lightweight-charts';
 
 import MainCard from 'components/MainCard';
+import TradingViewWidget, { resolveTradingViewSymbol } from 'components/TradingViewWidget';
 import {
   MANUAL_CHART_ACCOUNT_ID,
   getCfdDashboard,
@@ -127,6 +128,9 @@ export default function ChartPracticePage() {
   const [chartTimeframe, setChartTimeframe] = useState('15m');
   const [chartData, setChartData] = useState(null);
   const [chartLoading, setChartLoading] = useState(false);
+
+  // Chart mode: 'tradingview' (official TradingView widget) | 'system' (lightweight-charts with SL/TP & arrows)
+  const [chartEngine, setChartEngine] = useState('tradingview');
 
   // Indicator toggles
   const [showEma, setShowEma] = useState(true);
@@ -264,8 +268,20 @@ export default function ChartPracticePage() {
     return () => clearInterval(tickTimer);
   }, [selectedSymbol, chartTimeframe]);
 
+  // Cleanly destroy lightweight-charts when switching to TradingView mode
+  useEffect(() => {
+    if (chartEngine !== 'system' && chartRef.current) {
+      chartRef.current._ro?.disconnect();
+      chartRef.current.remove();
+      chartRef.current = null;
+      candleSeriesRef.current = null;
+      markersPluginRef.current = null;
+    }
+  }, [chartEngine]);
+
   // Build & update lightweight-charts
   useEffect(() => {
+    if (chartEngine !== 'system') return;
     if (!chartContainerRef.current || !chartData || !chartData.candles || chartData.candles.length === 0) return;
 
     const bgColor = isDark ? '#0f141c' : '#ffffff';
@@ -503,7 +519,7 @@ export default function ChartPracticePage() {
     }
 
     chart.timeScale().fitContent();
-  }, [chartData, isDark, showEma, showBB, showSR, showMarkers, showPreviewLines, slInput, tpInput, orderSide]);
+  }, [chartEngine, chartData, isDark, showEma, showBB, showSR, showMarkers, showPreviewLines, slInput, tpInput, orderSide]);
 
   useEffect(() => {
     return () => {
@@ -849,37 +865,73 @@ export default function ChartPracticePage() {
                 </Typography>
               </Box>
 
-              {/* FULL 4 TIMEFRAMES: 5M, 15M, 1H, 4H */}
-              <ButtonGroup size="small">
-                {['5m', '15m', '1h', '4h'].map((tf) => (
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                <ButtonGroup size="small">
                   <Button
-                    key={tf}
-                    variant={chartTimeframe === tf ? 'contained' : 'outlined'}
-                    onClick={() => setChartTimeframe(tf)}
+                    variant={chartEngine === 'tradingview' ? 'contained' : 'outlined'}
+                    color="primary"
+                    onClick={() => setChartEngine('tradingview')}
                   >
-                    {tf.toUpperCase()}
+                    TradingView (Chuẩn giá + Kẻ vẽ)
                   </Button>
-                ))}
-              </ButtonGroup>
+                  <Button
+                    variant={chartEngine === 'system' ? 'contained' : 'outlined'}
+                    color="secondary"
+                    onClick={() => setChartEngine('system')}
+                  >
+                    Chart Hệ thống (SL/TP + Mũi tên)
+                  </Button>
+                </ButtonGroup>
+
+                {/* FULL 4 TIMEFRAMES: 5M, 15M, 1H, 4H */}
+                <ButtonGroup size="small">
+                  {['5m', '15m', '1h', '4h'].map((tf) => (
+                    <Button
+                      key={tf}
+                      variant={chartTimeframe === tf ? 'contained' : 'outlined'}
+                      onClick={() => setChartTimeframe(tf)}
+                    >
+                      {tf.toUpperCase()}
+                    </Button>
+                  ))}
+                </ButtonGroup>
+              </Stack>
             </Stack>
 
-            {/* STUDY OVERLAY TOGGLES */}
-            <Stack direction="row" spacing={0.8} flexWrap="wrap" alignItems="center" sx={{ mb: 1.2, gap: 0.8 }}>
-              <Chip size="small" label="Xu hướng EMA 21/50/200" color={showEma ? 'warning' : 'default'} variant={showEma ? 'filled' : 'outlined'} onClick={() => setShowEma(!showEma)} />
-              <Chip size="small" label="Dải Bollinger" color={showBB ? 'info' : 'default'} variant={showBB ? 'filled' : 'outlined'} onClick={() => setShowBB(!showBB)} />
-              <Chip size="small" label="Hỗ trợ (Sàn) / Kháng cự (Trần)" color={showSR ? 'success' : 'default'} variant={showSR ? 'filled' : 'outlined'} onClick={() => setShowSR(!showSR)} />
-              <Chip size="small" label="Mũi tên gợi ý" color={showMarkers ? 'primary' : 'default'} variant={showMarkers ? 'filled' : 'outlined'} onClick={() => setShowMarkers(!showMarkers)} />
-              <Chip size="small" label="Xem trước SL/TP" color={showPreviewLines ? 'secondary' : 'default'} variant={showPreviewLines ? 'filled' : 'outlined'} onClick={() => setShowPreviewLines(!showPreviewLines)} />
-            </Stack>
+            {/* STUDY OVERLAY TOGGLES (System Chart only) OR TradingView Info Strip */}
+            {chartEngine === 'system' ? (
+              <Stack direction="row" spacing={0.8} flexWrap="wrap" alignItems="center" sx={{ mb: 1.2, gap: 0.8 }}>
+                <Chip size="small" label="Xu hướng EMA 21/50/200" color={showEma ? 'warning' : 'default'} variant={showEma ? 'filled' : 'outlined'} onClick={() => setShowEma(!showEma)} />
+                <Chip size="small" label="Dải Bollinger" color={showBB ? 'info' : 'default'} variant={showBB ? 'filled' : 'outlined'} onClick={() => setShowBB(!showBB)} />
+                <Chip size="small" label="Hỗ trợ (Sàn) / Kháng cự (Trần)" color={showSR ? 'success' : 'default'} variant={showSR ? 'filled' : 'outlined'} onClick={() => setShowSR(!showSR)} />
+                <Chip size="small" label="Mũi tên gợi ý" color={showMarkers ? 'primary' : 'default'} variant={showMarkers ? 'filled' : 'outlined'} onClick={() => setShowMarkers(!showMarkers)} />
+                <Chip size="small" label="Xem trước SL/TP" color={showPreviewLines ? 'secondary' : 'default'} variant={showPreviewLines ? 'filled' : 'outlined'} onClick={() => setShowPreviewLines(!showPreviewLines)} />
+              </Stack>
+            ) : (
+              <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" sx={{ mb: 1.2, gap: 1 }}>
+                <Typography variant="caption" color="text.secondary">
+                  Đang mở biểu đồ TradingView trực tiếp: <b>{resolveTradingViewSymbol(selectedSymbol)}</b> (khớp sát sàn Exness MT5, đầy đủ thanh công cụ kẻ vẽ bên trái & chỉ báo)
+                </Typography>
+                <Typography variant="caption" color="primary.main" sx={{ cursor: 'pointer', fontWeight: 600 }} onClick={() => setChartEngine('system')}>
+                  Muốn xem đường SL/TP & mũi tên ĐÃ VÀO? Bấm qua Chart Hệ thống →
+                </Typography>
+              </Stack>
+            )}
 
-            {/* LARGE 500PX CHART CANVAS */}
-            <Box sx={{ position: 'relative', width: '100%', height: 500, borderRadius: 1.5, overflow: 'hidden', border: `1px solid ${theme.palette.divider}` }}>
-              {chartLoading && (
-                <Box sx={{ position: 'absolute', inset: 0, zIndex: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: alpha(theme.palette.background.paper, 0.55) }}>
-                  <CircularProgress size={30} />
-                </Box>
+            {/* LARGE 520PX CHART CANVAS */}
+            <Box sx={{ position: 'relative', width: '100%', height: 520, borderRadius: 1.5, overflow: 'hidden', border: `1px solid ${theme.palette.divider}` }}>
+              {chartEngine === 'tradingview' ? (
+                <TradingViewWidget symbol={selectedSymbol} timeframe={chartTimeframe} isDark={isDark} height={520} />
+              ) : (
+                <>
+                  {chartLoading && (
+                    <Box sx={{ position: 'absolute', inset: 0, zIndex: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: alpha(theme.palette.background.paper, 0.55) }}>
+                      <CircularProgress size={30} />
+                    </Box>
+                  )}
+                  <Box ref={chartContainerRef} sx={{ width: '100%', height: '100%' }} />
+                </>
               )}
-              <Box ref={chartContainerRef} sx={{ width: '100%', height: '100%' }} />
             </Box>
 
             {/* INTERACTIVE CANDLE READER BAR */}
