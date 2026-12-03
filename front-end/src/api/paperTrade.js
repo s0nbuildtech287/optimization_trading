@@ -36,14 +36,58 @@ export async function sellSpotHolding(symbol) {
   return res.json();
 }
 
-export async function buySpotHolding(symbol, amountUsdt = 25) {
+export async function buySpotHolding(symbol, amountUsdt = 2) {
   const res = await authFetch('/api/paper-trade/spot/buy', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ symbol, amountUsdt })
   });
-  if (!res.ok) throw new Error('Không thể mua gom Spot');
-  return res.json();
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Không thể mua gom Spot');
+  return data;
+}
+
+export async function runSpotDcaBacktest(params) {
+  const res = await authFetch('/api/paper-trade/spot/dca-backtest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Không thể chạy mô phỏng Backtest DCA');
+  return data.data || data;
+}
+
+export async function runSpotDcaCycleNow() {
+  const res = await authFetch('/api/paper-trade/spot/dca-run-now', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' }
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Không thể chạy kỳ mua tích sản');
+  return data;
+}
+
+export async function updateSpotDcaConfig(params) {
+  const res = await authFetch('/api/paper-trade/spot/dca-config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Không thể cập nhật cấu hình DCA');
+  return data;
+}
+
+export async function depositSpotUsdt(amount) {
+  const res = await authFetch('/api/paper-trade/spot/deposit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Không thể nạp USDT');
+  return data;
 }
 
 export async function resetPaperTradeAccount(initialBalance = 100.0, riskPerTrade = null, leverage = null, mode = 'futures', botId = null) {

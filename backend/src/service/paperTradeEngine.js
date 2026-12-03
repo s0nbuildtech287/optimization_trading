@@ -1,5 +1,7 @@
+const axios = require('axios');
 const binanceWsService = require('./binanceWsService');
 const paperStrategyService = require('./paperStrategyService');
+const spotDcaService = require('./spotDcaService');
 const paperTradeDao = require('../dao/paperTradeDao');
 const telegramService = require('./telegramService');
 const { SPOT_RISK, FUTURES_RISK } = require('../utils/constants');
@@ -63,6 +65,8 @@ class PaperTradeEngine {
     this.futuresBots = FUTURES_BOTS;
     this.isProcessingTick = false;
     this.snapshotTimer = null;
+    this.dcaTimer = null;
+    this.isRunningDca = false;
     this.lastEvaluations = {};
     this.slCooldowns = {}; // { [`${botId}_${symbol}`]: expireTimestamp }
     this.consecutiveSlCounts = {}; // { [`${botId}_${symbol}`]: count } (Smart Cooldown sau 2 lần SL)
@@ -144,6 +148,19 @@ class PaperTradeEngine {
 
     // Chụp snapshot khởi đầu nếu chưa có
     await this.recordEquitySnapshot();
+
+    // 5.1. Bộ lập lịch Tích sản tự động Spot Top 10 (kiểm tra mỗi 15 phút)
+    clearInterval(this.dcaTimer);
+    this.dcaTimer = setInterval(() => {
+      this.checkScheduledSpotDca().catch((err) => {
+        console.warn('[PaperEngine-SpotDCA] Scheduler error:', err.message);
+      });
+    }, 15 * 60 * 1000);
+    if (this.dcaTimer.unref) this.dcaTimer.unref();
+
+    setTimeout(() => {
+      this.checkScheduledSpotDca().catch(() => {});
+    }, 25000);
 
     // Khởi động Telegram Notification Service
     try {
@@ -244,7 +261,7 @@ class PaperTradeEngine {
   }
 
   /**
-   * Cập nhật giá trị tài sản Spot và tự động chốt lời nếu đạt mục tiêu
+   * Cập nhật giá trị tài sản Spot theo thời gian thực (Chế độ Tích sản dài hạn Top 10 — không tự cắt lỗ / chốt non)
    */
   async checkSpotHoldingsUpdate(symbol, currentPrice) {
     try {
@@ -252,31 +269,6 @@ class PaperTradeEngine {
       if (!spotAccount) return;
 
       const holdings = await paperTradeDao.getSpotHoldings(this.spotAccountId);
-      const symbolHolding = holdings.find((h) => h.symbol === symbol);
-
-      // Kiểm tra chốt lời Spot nếu có holding và bot đang bật
-      if (symbolHolding && spotAccount.is_bot_active) {
-        const avgPrice = parseFloat(symbolHolding.avg_buy_price);
-        const gainPct = ((currentPrice - avgPrice) / avgPrice) * 100;
-        const takeProfitPct = SPOT_RISK.TAKE_PROFIT_BY_SYMBOL?.[symbol] || SPOT_RISK.TAKE_PROFIT_PCT;
-        const openedAt = new Date(symbolHolding.created_at).getTime();
-
-        if (Number.isFinite(openedAt) && Date.now() - openedAt >= SPOT_RISK.MAX_HOLD_MS) {
-          await this.sellSpotHolding(symbol, currentPrice, 'TIME_EXIT_21D');
-          return;
-        }
-
-        // Chốt lời khi lãi >= 4.5%
-        if (gainPct <= SPOT_RISK.STOP_LOSS_PCT) {
-          await this.sellSpotHolding(symbol, currentPrice, `STOP_LOSS_${Math.abs(SPOT_RISK.STOP_LOSS_PCT)}%`);
-          return;
-        }
-
-        if (gainPct >= takeProfitPct) {
-          await this.sellSpotHolding(symbol, currentPrice, `TAKE_PROFIT_${takeProfitPct}%`);
-          return;
-        }
-      }
 
       // Cập nhật lại tổng tài sản Spot (USDT Cash + Giá trị Coin)
       let totalCoinValue = 0;
@@ -419,10 +411,7 @@ class PaperTradeEngine {
         }
       }
 
-      // 3. THỰC THI CHIẾN LƯỢC SPOT (Smart RSI DCA)
-      if (signalTrend && signalTrend.indicators) {
-        await this.evaluateSpotCandle(symbol, signalTrend.indicators);
-      }
+      // 3. Spot hiện chạy chế độ Tích sản định kỳ Top 10 (Auto DCA theo ngày/tuần/tháng), không lướt sóng M15.
     } catch (err) {
       console.error('[PaperEngine] Error in handleCandleClosed:', err.message);
     }
@@ -1067,19 +1056,279 @@ resolveAccountId(mode, botId = null) {
   return { success: true };
 }
 
+  async resolveSpotLivePrice(symbol) {
+    const wsPrice = binanceWsService.getPrice(symbol);
+    if (wsPrice && wsPrice > 0) return wsPrice;
+
+    const bases = ['https://api4.binance.com', 'https://api3.binance.com', 'https://api.binance.com'];
+    for (const base of bases) {
+      try {
+        const res = await axios.get(`${base}/api/v3/ticker/price`, {
+          params: { symbol },
+          timeout: 5000
+        });
+        const p = parseFloat(res.data?.price);
+        if (Number.isFinite(p) && p > 0) return p;
+      } catch (e) {
+        // try next mirror
+      }
+    }
+    return null;
+  }
+
+  isSpotDcaDue(frequency, lastRunAt, nowMs = Date.now()) {
+    const freq = String(frequency || 'DAILY').toUpperCase();
+    const vnFmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hour12: false
+    });
+    const parts = Object.fromEntries(vnFmt.formatToParts(new Date(nowMs)).map((p) => [p.type, p.value]));
+    const todayVn = `${parts.year}-${parts.month}-${parts.day}`;
+    const hourVn = parseInt(parts.hour, 10);
+
+    if (!lastRunAt) {
+      return hourVn >= 8;
+    }
+
+    const lastMs = new Date(lastRunAt).getTime();
+    if (!Number.isFinite(lastMs)) return true;
+
+    const lastParts = Object.fromEntries(vnFmt.formatToParts(new Date(lastMs)).map((p) => [p.type, p.value]));
+    const lastDayVn = `${lastParts.year}-${lastParts.month}-${lastParts.day}`;
+
+    if (freq === 'DAILY') {
+      return todayVn !== lastDayVn && hourVn >= 8;
+    }
+    if (freq === 'WEEKLY') {
+      return nowMs - lastMs >= 7 * 24 * 60 * 60 * 1000 - 30 * 60 * 1000 && hourVn >= 8;
+    }
+    if (freq === 'MONTHLY') {
+      const thisMonth = `${parts.year}-${parts.month}`;
+      const lastMonth = `${lastParts.year}-${lastParts.month}`;
+      return thisMonth !== lastMonth && hourVn >= 8;
+    }
+    return false;
+  }
+
+  async checkScheduledSpotDca() {
+    if (this.isRunningDca) return;
+    const spotAccount = await paperTradeDao.getAccount(this.spotAccountId);
+    if (!spotAccount || !spotAccount.is_bot_active) return;
+
+    const freq = spotAccount.dca_frequency || 'DAILY';
+    if (!this.isSpotDcaDue(freq, spotAccount.dca_last_run_at)) return;
+
+    await this.executeSpotDcaCycle({ isManual: false });
+  }
+
+  async executeSpotDcaCycle({ isManual = false } = {}) {
+    if (this.isRunningDca) {
+      throw new Error('Chu kỳ mua tích sản DCA đang chạy, vui lòng đợi vài giây.');
+    }
+    this.isRunningDca = true;
+    try {
+      const spotAccount = await paperTradeDao.getAccount(this.spotAccountId);
+      if (!spotAccount) throw new Error('Không tìm thấy tài khoản Spot');
+
+      const symbols =
+        Array.isArray(spotAccount.tracked_symbols) && spotAccount.tracked_symbols.length > 0
+          ? spotAccount.tracked_symbols
+          : [...spotDcaService.TOP_10_SYMBOLS];
+
+      const amountPerCoin = Math.max(0.5, parseFloat(spotAccount.risk_per_trade) || 2.0);
+      const freq = String(spotAccount.dca_frequency || 'DAILY').toUpperCase();
+      const autoFund = spotAccount.dca_auto_fund !== false;
+
+      const boughtItems = [];
+      let totalSpent = 0;
+
+      for (const sym of symbols) {
+        const livePrice = await this.resolveSpotLivePrice(sym);
+        if (!livePrice) continue;
+
+        const freshAcc = await paperTradeDao.getAccount(this.spotAccountId);
+        const curBal = parseFloat(freshAcc.balance || 0);
+
+        if (autoFund) {
+          // Tự nạp đúng số USD cần mua cho kỳ này (mô phỏng trích tiền định kỳ ngoài đời)
+          await paperTradeDao.updateAccount(this.spotAccountId, {
+            balance: Number((curBal + amountPerCoin).toFixed(2)),
+            initial_balance: Number((parseFloat(freshAcc.initial_balance || 0) + amountPerCoin).toFixed(2)),
+            total_deposited: Number((parseFloat(freshAcc.total_deposited || 0) + amountPerCoin).toFixed(2))
+          });
+        } else if (curBal < amountPerCoin) {
+          await paperTradeDao.createLog(
+            this.spotAccountId,
+            sym,
+            'WARN',
+            `Bỏ qua mua tích sản ${sym}: Ví USDT còn $${curBal.toFixed(2)} < $${amountPerCoin.toFixed(2)}/mã.`
+          );
+          continue;
+        }
+
+        const reason = isManual ? 'DCA_MANUAL_CYCLE' : `DCA_AUTO_${freq}`;
+        await this.buySpotHolding(sym, livePrice, amountPerCoin, reason);
+        boughtItems.push({ symbol: sym, price: livePrice, amount: amountPerCoin });
+        totalSpent += amountPerCoin;
+      }
+
+      if (boughtItems.length === 0) {
+        throw new Error('Không có tài sản nào được mua trong kỳ này (kiểm tra ví USDT hoặc danh sách mã).');
+      }
+
+      await paperTradeDao.updateAccount(this.spotAccountId, {
+        dca_last_run_at: new Date()
+      });
+
+      await this.checkSpotHoldingsUpdate(boughtItems[0].symbol, boughtItems[0].price);
+      await this.recordEquitySnapshot(this.spotAccountId);
+
+      const summaryCoins = boughtItems.map((b) => b.symbol.replace('USDT', '')).join(', ');
+      await paperTradeDao.createLog(
+        this.spotAccountId,
+        'PORTFOLIO',
+        'INFO',
+        `📅 Hoàn tất kỳ tích sản ${isManual ? 'thủ công' : freq}: Đã mua ${boughtItems.length} mã (${summaryCoins}) × $${amountPerCoin.toFixed(2)} = $${totalSpent.toFixed(2)}.`
+      );
+
+      // Gửi thông báo ngắn qua Telegram cho các chu kỳ tự động
+      if (!isManual) {
+        const updated = await paperTradeDao.getAccount(this.spotAccountId);
+        const eq = parseFloat(updated?.equity || 0);
+        const initBal = parseFloat(updated?.initial_balance || 0);
+        const pnl = eq - initBal;
+        const pnlPct = initBal > 0 ? (pnl / initBal) * 100 : 0;
+        const sign = pnl >= 0 ? '+' : '';
+        await telegramService
+          .sendMessage(
+            null,
+            `🪙 <b>TÍCH SẢN SPOT TOP ${boughtItems.length} (${freq})</b>\n` +
+              `✅ Đã mua định kỳ: <b>$${amountPerCoin.toFixed(2)}/mã</b> × ${boughtItems.length} mã = <b>$${totalSpent.toFixed(2)}</b>\n` +
+              `📦 Rổ: <code>${summaryCoins}</code>\n` +
+              `💼 Tổng vốn đã góp: <b>$${initBal.toFixed(2)}</b> | Giá trị hiện tại: <b>$${eq.toFixed(2)}</b> (${sign}${pnlPct.toFixed(2)}%)`
+          )
+          .catch(() => {});
+      }
+
+      return {
+        boughtCount: boughtItems.length,
+        amountPerCoin,
+        totalSpent: Number(totalSpent.toFixed(2)),
+        items: boughtItems
+      };
+    } finally {
+      this.isRunningDca = false;
+    }
+  }
+
+  async updateSpotDcaConfig({ amountPerCoin, frequency, autoFund, symbols } = {}) {
+    const updates = {};
+    if (amountPerCoin !== undefined && amountPerCoin !== null) {
+      const val = parseFloat(amountPerCoin);
+      if (!Number.isFinite(val) || val < 0.5 || val > 10000) {
+        throw new Error('Số tiền mua mỗi tài sản phải từ $0.5 đến $10,000');
+      }
+      updates.risk_per_trade = Number(val.toFixed(2));
+    }
+    if (frequency) {
+      const freq = String(frequency).toUpperCase();
+      if (!['DAILY', 'WEEKLY', 'MONTHLY'].includes(freq)) {
+        throw new Error('Chu kỳ DCA chỉ hỗ trợ DAILY, WEEKLY hoặc MONTHLY');
+      }
+      updates.dca_frequency = freq;
+    }
+    if (typeof autoFund === 'boolean') {
+      updates.dca_auto_fund = autoFund;
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await paperTradeDao.updateAccount(this.spotAccountId, updates);
+    }
+
+    if (Array.isArray(symbols) && symbols.length > 0) {
+      const clean = [...new Set(symbols.map((s) => String(s).toUpperCase().trim()).filter(Boolean))];
+      await paperTradeDao.setTrackedSymbols(this.spotAccountId, clean);
+      for (const sym of clean) {
+        binanceWsService.addSymbol(sym).catch(() => {});
+      }
+    }
+
+    const updated = await paperTradeDao.getAccount(this.spotAccountId);
+    await paperTradeDao.createLog(
+      this.spotAccountId,
+      'CONFIG',
+      'INFO',
+      `⚙️ Cập nhật cấu hình Tích sản: $${parseFloat(updated.risk_per_trade).toFixed(2)}/mã • Chu kỳ ${updated.dca_frequency} • ${updated.dca_auto_fund ? 'Tự nạp vốn định kỳ' : 'Trừ ví USDT có sẵn'} (${(updated.tracked_symbols || []).length} mã).`
+    );
+    return updated;
+  }
+
+  async depositSpotUsdt(amount) {
+    const val = parseFloat(amount);
+    if (!Number.isFinite(val) || val <= 0 || val > 1000000) {
+      throw new Error('Số tiền nạp phải lớn hơn 0');
+    }
+    const acc = await paperTradeDao.getAccount(this.spotAccountId);
+    if (!acc) throw new Error('Không tìm thấy tài khoản Spot');
+
+    const newBal = parseFloat(acc.balance || 0) + val;
+    const newInit = parseFloat(acc.initial_balance || 0) + val;
+    const newEq = parseFloat(acc.equity || 0) + val;
+    const newDep = parseFloat(acc.total_deposited || 0) + val;
+
+    const updated = await paperTradeDao.updateAccount(this.spotAccountId, {
+      balance: Number(newBal.toFixed(2)),
+      initial_balance: Number(newInit.toFixed(2)),
+      equity: Number(newEq.toFixed(2)),
+      peak_equity: Math.max(parseFloat(acc.peak_equity || 0), Number(newEq.toFixed(2))),
+      total_deposited: Number(newDep.toFixed(2))
+    });
+
+    await paperTradeDao.createLog(
+      this.spotAccountId,
+      'USDT',
+      'INFO',
+      `💵 Nạp thêm $${val.toFixed(2)} USDT vào quỹ tích sản Spot (Tổng vốn góp: $${newInit.toFixed(2)}).`
+    );
+    await this.recordEquitySnapshot(this.spotAccountId);
+    return updated;
+  }
+
   async sellSpotHoldingManually(symbol) {
-  const currentPrice = binanceWsService.getPrice(symbol);
-  if (!currentPrice) throw new Error('Chưa có giá thị trường realtime cho ' + symbol);
-  await this.sellSpotHolding(symbol, currentPrice, 'MANUAL_SELL');
-  return { success: true };
-}
+    const currentPrice = await this.resolveSpotLivePrice(symbol);
+    if (!currentPrice) throw new Error('Chưa có giá thị trường realtime cho ' + symbol);
+    await this.sellSpotHolding(symbol, currentPrice, 'MANUAL_SELL');
+    return { success: true };
+  }
 
   async buySpotHoldingManually(symbol, amountUsdt) {
-  const currentPrice = binanceWsService.getPrice(symbol);
-  if (!currentPrice) throw new Error('Chưa có giá thị trường realtime cho ' + symbol);
-  await this.buySpotHolding(symbol, currentPrice, parseFloat(amountUsdt), 'MANUAL_BUY');
-  return { success: true };
-}
+    const spend = parseFloat(amountUsdt) || 2;
+    const currentPrice = await this.resolveSpotLivePrice(symbol);
+    if (!currentPrice) throw new Error('Chưa có giá thị trường realtime cho ' + symbol);
+
+    const acc = await paperTradeDao.getAccount(this.spotAccountId);
+    const curBal = parseFloat(acc?.balance || 0);
+    if (curBal < spend) {
+      if (acc?.dca_auto_fund !== false) {
+        const topUp = spend - curBal;
+        await paperTradeDao.updateAccount(this.spotAccountId, {
+          balance: Number((curBal + topUp).toFixed(2)),
+          initial_balance: Number((parseFloat(acc.initial_balance || 0) + topUp).toFixed(2)),
+          total_deposited: Number((parseFloat(acc.total_deposited || 0) + topUp).toFixed(2))
+        });
+      } else {
+        throw new Error(`Số dư ví USDT ($${curBal.toFixed(2)}) không đủ để mua $${spend.toFixed(2)}. Hãy nạp thêm USDT hoặc bật Tự nạp vốn.`);
+      }
+    }
+
+    await this.buySpotHolding(symbol, currentPrice, spend, 'MANUAL_DCA_BUY');
+    await this.checkSpotHoldingsUpdate(symbol, currentPrice);
+    return { success: true };
+  }
 
   async addTrackedSymbol(mode = 'futures', symbol, botId = null) {
   if (!symbol) throw new Error('Vui lòng nhập mã coin');
@@ -1227,12 +1476,22 @@ resolveAccountId(mode, botId = null) {
         ...account,
         equity: Number(currentEquity.toFixed(2)),
         unrealized_pnl: Number(unrealizedPnl.toFixed(2)),
+        total_coin_value: Number(totalCoinValue.toFixed(2)),
+        total_coin_cost: Number(totalCost.toFixed(2)),
         winrate,
         total_trades: totalTrades,
         winning_trades: winningTrades,
         losing_trades: losingTrades
       },
-      trackedSymbols: account.tracked_symbols || ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'],
+      dcaConfig: {
+        amountPerCoin: parseFloat(account.risk_per_trade || 2),
+        frequency: account.dca_frequency || 'DAILY',
+        autoFund: account.dca_auto_fund !== false,
+        lastRunAt: account.dca_last_run_at || null,
+        totalDeposited: parseFloat(account.total_deposited || 0)
+      },
+      catalog: spotDcaService.TOP_10_CRYPTO_BASKET,
+      trackedSymbols: account.tracked_symbols || [...spotDcaService.TOP_10_SYMBOLS],
       holdings,
       orders,
       equitySnapshots: finalSnapshots,

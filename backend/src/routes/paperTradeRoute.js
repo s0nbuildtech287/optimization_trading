@@ -20,6 +20,12 @@ router.post('/spot/sell', controller.sellSpotHolding);
 // Route mua gom Spot thủ công
 router.post('/spot/buy', controller.buySpotHolding);
 
+// Route Tích sản định kỳ Top 10 Spot (Auto DCA + Backtest Simulator)
+router.post('/spot/dca-backtest', controller.runSpotDcaBacktest);
+router.post('/spot/dca-run-now', controller.runSpotDcaCycleNow);
+router.post('/spot/dca-config', controller.updateSpotDcaConfig);
+router.post('/spot/deposit', controller.depositSpotUsdt);
+
 // Route reset tài khoản về mốc vốn mới (Futures / Spot)
 router.post('/reset', controller.resetAccount);
 

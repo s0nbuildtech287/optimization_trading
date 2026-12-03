@@ -103,6 +103,11 @@ async function initPaperTradeTables() {
       CREATE INDEX IF NOT EXISTS idx_paper_orders_acc ON paper_orders(account_id, closed_at DESC);
       CREATE INDEX IF NOT EXISTS idx_paper_snapshots_acc ON paper_equity_snapshots(account_id, timestamp ASC);
       CREATE INDEX IF NOT EXISTS idx_paper_logs_acc ON paper_bot_logs(account_id, created_at DESC);
+
+      ALTER TABLE paper_accounts ADD COLUMN IF NOT EXISTS dca_frequency VARCHAR(20) NOT NULL DEFAULT 'DAILY';
+      ALTER TABLE paper_accounts ADD COLUMN IF NOT EXISTS dca_last_run_at TIMESTAMPTZ;
+      ALTER TABLE paper_accounts ADD COLUMN IF NOT EXISTS dca_auto_fund BOOLEAN NOT NULL DEFAULT TRUE;
+      ALTER TABLE paper_accounts ADD COLUMN IF NOT EXISTS total_deposited NUMERIC(15, 2) NOT NULL DEFAULT 0.00;
     `);
 
     // Seed tài khoản mặc định $100 nếu chưa có
@@ -115,7 +120,7 @@ async function initPaperTradeTables() {
         ('acc_futures_h4_trend', 'Bot 4: H4 Trend Sniper', 'FUTURES', 100.00, 100.00, 100.00, 100.00, 2.00, 3, ARRAY['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'NEARUSDT', 'AVAXUSDT']),
         ('acc_futures_ttm_squeeze', 'Bot 5: TTM Squeeze Breakout', 'FUTURES', 100.00, 100.00, 100.00, 100.00, 2.00, 3, ARRAY['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'DOGEUSDT', 'NEARUSDT', 'AVAXUSDT', 'XRPUSDT']),
         ('acc_futures_h4_breakout', 'Bot 6: H4 Trend Breakout', 'FUTURES', 100.00, 100.00, 100.00, 100.00, 2.00, 3, ARRAY['BTCUSDT', 'ETHUSDT']),
-        ('acc_binance_spot', 'Binance Spot Paper (DCA)', 'SPOT', 100.00, 100.00, 100.00, 100.00, 25.00, 1, ARRAY['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'PAXGUSDT'])
+        ('acc_binance_spot', 'Spot Tích Sản Top 10 (Auto DCA)', 'SPOT', 0.00, 0.00, 0.00, 0.00, 2.00, 1, ARRAY['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT', 'XRPUSDT', 'ADAUSDT', 'DOGEUSDT', 'TRXUSDT', 'LINKUSDT', 'AVAXUSDT'])
       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;
     `);
 
@@ -154,9 +159,11 @@ async function updateAccount(accountId, updates = {}) {
 async function resetAccount(accountId = 'acc_binance_futures', initialBalance = 100.00, riskPerTrade = null, leverage = null) {
   const client = await pool.connect();
   try {
-    const validBalance = parseFloat(initialBalance) || 100.00;
-    const validRisk = parseFloat(riskPerTrade) || Math.max(1.0, Number((validBalance * 0.02).toFixed(2)));
-    const validLev = parseInt(leverage, 10) || 3;
+    const parsedBal = parseFloat(initialBalance);
+    const validBalance = Number.isFinite(parsedBal) && parsedBal >= 0 ? parsedBal : 100.00;
+    const parsedRisk = parseFloat(riskPerTrade);
+    const validRisk = Number.isFinite(parsedRisk) && parsedRisk > 0 ? parsedRisk : Math.max(1.0, Number((validBalance * 0.02).toFixed(2)));
+    const validLev = parseInt(leverage, 10) || (accountId === 'acc_binance_spot' ? 1 : 3);
 
     await client.query('BEGIN');
     await client.query('DELETE FROM paper_positions WHERE account_id = $1', [accountId]);
@@ -180,6 +187,8 @@ async function resetAccount(accountId = 'acc_binance_futures', initialBalance = 
         winning_trades = 0,
         losing_trades = 0,
         max_drawdown_pct = 0.00,
+        total_deposited = 0.00,
+        dca_last_run_at = NULL,
         updated_at = NOW()
       WHERE id = $1
       RETURNING *;
@@ -390,6 +399,19 @@ async function removeTrackedSymbol(accountId, symbol) {
   return res.rows[0] || (await getAccount(accountId));
 }
 
+async function setTrackedSymbols(accountId, symbols = []) {
+  const clean = [...new Set(symbols.map((s) => String(s || '').toUpperCase().trim()).filter(Boolean))];
+  const query = `
+    UPDATE paper_accounts
+    SET tracked_symbols = $2::text[],
+        updated_at = NOW()
+    WHERE id = $1
+    RETURNING *;
+  `;
+  const res = await pool.query(query, [accountId, clean]);
+  return res.rows[0] || (await getAccount(accountId));
+}
+
 async function getAllAccounts() {
   const res = await pool.query('SELECT * FROM paper_accounts ORDER BY id ASC');
   return res.rows;
@@ -470,6 +492,7 @@ module.exports = {
   deleteSpotHolding,
   addTrackedSymbol,
   removeTrackedSymbol,
+  setTrackedSymbols,
   createOrder,
   getOrderHistory,
   getLastSlTime,

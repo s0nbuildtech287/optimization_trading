@@ -1,6 +1,7 @@
 const paperTradeEngine = require('../service/paperTradeEngine');
 const binanceWsService = require('../service/binanceWsService');
 const paperBacktestService = require('../service/paperBacktestService');
+const spotDcaService = require('../service/spotDcaService');
 const paperTradeDao = require('../dao/paperTradeDao');
 
 async function getDashboardData(req, res) {
@@ -257,6 +258,93 @@ async function getCalendarPnL(req, res) {
   }
 }
 
+async function runSpotDcaBacktest(req, res) {
+  try {
+    const {
+      symbols = spotDcaService.TOP_10_SYMBOLS,
+      amountPerSymbol = 2,
+      frequency = 'DAILY',
+      startDate = null,
+      endDate = null,
+      includeFee = true
+    } = req.body || {};
+
+    const result = await spotDcaService.runSpotDcaBacktest({
+      symbols,
+      amountPerSymbol: Number(amountPerSymbol) || 2,
+      frequency,
+      startDate,
+      endDate,
+      includeFee: includeFee !== false
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: result
+    });
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      message: err.message
+    });
+  }
+}
+
+async function runSpotDcaCycleNow(req, res) {
+  try {
+    const result = await paperTradeEngine.executeSpotDcaCycle({ isManual: true });
+    return res.status(200).json({
+      success: true,
+      message: `Đã mua tích sản ${result.boughtCount} tài sản ($${result.totalSpent.toFixed(2)})`,
+      data: result
+    });
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      message: err.message
+    });
+  }
+}
+
+async function updateSpotDcaConfig(req, res) {
+  try {
+    const { amountPerCoin, frequency, autoFund, symbols } = req.body || {};
+    const account = await paperTradeEngine.updateSpotDcaConfig({
+      amountPerCoin,
+      frequency,
+      autoFund,
+      symbols
+    });
+    return res.status(200).json({
+      success: true,
+      message: 'Đã cập nhật cấu hình tích sản Spot DCA',
+      data: account
+    });
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      message: err.message
+    });
+  }
+}
+
+async function depositSpotUsdt(req, res) {
+  try {
+    const { amount } = req.body || {};
+    const account = await paperTradeEngine.depositSpotUsdt(Number(amount));
+    return res.status(200).json({
+      success: true,
+      message: `Đã nạp thêm $${Number(amount).toFixed(2)} USDT vào ví Spot`,
+      data: account
+    });
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      message: err.message
+    });
+  }
+}
+
 module.exports = {
   getDashboardData,
   toggleBot,
@@ -271,5 +359,9 @@ module.exports = {
   getLivePrices,
   runBacktest,
   runPortfolioBacktest,
-  getCalendarPnL
+  getCalendarPnL,
+  runSpotDcaBacktest,
+  runSpotDcaCycleNow,
+  updateSpotDcaConfig,
+  depositSpotUsdt
 };
