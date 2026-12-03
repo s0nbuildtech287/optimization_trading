@@ -10,5 +10,7 @@ router.post('/settings', controller.updateSettings);
 router.post('/order', controller.openManualOrder);
 router.post('/positions/:positionId/close', controller.closePosition);
 router.post('/reset', controller.resetAccount);
+router.post('/symbols/add', controller.addSymbol);
+router.post('/symbols/remove', controller.removeSymbol);
 
 module.exports = router;

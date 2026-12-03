@@ -89,6 +89,188 @@ const CFD_INSTRUMENTS = Object.freeze({
     maxSlDist: 60.0,
     quoteInJpy: false,
     note: '0.01 Lot = 0.1 hợp đồng (chạy 10 điểm = ±$1.00)'
+  },
+  USTEC: {
+    symbol: 'USTEC',
+    name: 'Chỉ số Nasdaq 100',
+    category: 'Chỉ số Mỹ',
+    yahooTicker: 'NQ=F',
+    contractSize: 5, // scaled safe mini contract for $200 demo
+    spread: 1.5,
+    decimals: 2,
+    pipSize: 1.0,
+    minSlDist: 30.0,
+    maxSlDist: 160.0,
+    quoteInJpy: false,
+    note: '0.01 Lot = 0.05 hợp đồng (chạy 20 điểm = ±$1.00)'
+  },
+  US30: {
+    symbol: 'US30',
+    name: 'Chỉ số Dow Jones',
+    category: 'Chỉ số Mỹ',
+    yahooTicker: 'YM=F',
+    contractSize: 5,
+    spread: 2.0,
+    decimals: 1,
+    pipSize: 1.0,
+    minSlDist: 40.0,
+    maxSlDist: 180.0,
+    quoteInJpy: false,
+    note: '0.01 Lot = 0.05 hợp đồng (chạy 20 điểm = ±$1.00)'
+  },
+  XAGUSD: {
+    symbol: 'XAGUSD',
+    name: 'Bạc / USD',
+    category: 'Kim loại quý',
+    yahooTicker: 'SI=F',
+    contractSize: 1000, // safe mini silver: 0.01 lot = 10 oz ($0.10 move = $1)
+    spread: 0.025,
+    decimals: 3,
+    pipSize: 0.01,
+    minSlDist: 0.15,
+    maxSlDist: 0.8,
+    quoteInJpy: false,
+    note: '0.01 Lot = 10 oz bạc (giá chạy $0.10 = ±$1.00)'
+  },
+  AUDUSD: {
+    symbol: 'AUDUSD',
+    name: 'Đô Úc / USD',
+    category: 'Forex chính',
+    yahooTicker: 'AUDUSD=X',
+    contractSize: 100000,
+    spread: 0.00014,
+    decimals: 5,
+    pipSize: 0.0001,
+    minSlDist: 0.0012,
+    maxSlDist: 0.006,
+    quoteInJpy: false,
+    note: '0.01 Lot = 1,000 AUD (10 pips = ±$1.00)'
+  },
+  USDCAD: {
+    symbol: 'USDCAD',
+    name: 'USD / Đô Canada',
+    category: 'Forex chính',
+    yahooTicker: 'CAD=X',
+    contractSize: 100000,
+    spread: 0.00018,
+    decimals: 5,
+    pipSize: 0.0001,
+    minSlDist: 0.0015,
+    maxSlDist: 0.007,
+    quoteInJpy: false,
+    note: '0.01 Lot = 1,000 USD (10 pips ≈ ±$0.72)'
+  },
+  USDCHF: {
+    symbol: 'USDCHF',
+    name: 'USD / Franc Thụy Sĩ',
+    category: 'Forex chính',
+    yahooTicker: 'CHF=X',
+    contractSize: 100000,
+    spread: 0.00016,
+    decimals: 5,
+    pipSize: 0.0001,
+    minSlDist: 0.0012,
+    maxSlDist: 0.006,
+    quoteInJpy: false,
+    note: '0.01 Lot = 1,000 USD (10 pips ≈ ±$1.10)'
+  },
+  EURJPY: {
+    symbol: 'EURJPY',
+    name: 'Euro / Yên Nhật',
+    category: 'Forex chéo',
+    yahooTicker: 'EURJPY=X',
+    contractSize: 100000,
+    spread: 0.02,
+    decimals: 3,
+    pipSize: 0.01,
+    minSlDist: 0.2,
+    maxSlDist: 1.0,
+    quoteInJpy: true,
+    note: '0.01 Lot = 1,000 EUR (10 pips ≈ ±$0.62)'
+  },
+  GBPJPY: {
+    symbol: 'GBPJPY',
+    name: 'Bảng Anh / Yên Nhật',
+    category: 'Forex chéo',
+    yahooTicker: 'GBPJPY=X',
+    contractSize: 100000,
+    spread: 0.025,
+    decimals: 3,
+    pipSize: 0.01,
+    minSlDist: 0.25,
+    maxSlDist: 1.2,
+    quoteInJpy: true,
+    note: '0.01 Lot = 1,000 GBP (biến động mạnh)'
+  },
+  BTCUSD: {
+    symbol: 'BTCUSD',
+    name: 'Bitcoin / USD (CFD)',
+    category: 'Crypto 24/7',
+    yahooTicker: 'BTC-USD',
+    contractSize: 1, // 0.01 lot = 0.01 BTC ($100 move = $1)
+    spread: 18.0,
+    decimals: 2,
+    pipSize: 1.0,
+    minSlDist: 250.0,
+    maxSlDist: 900.0,
+    quoteInJpy: false,
+    note: '0.01 Lot = 0.01 BTC (giá chạy $100 = ±$1.00)'
+  },
+  ETHUSD: {
+    symbol: 'ETHUSD',
+    name: 'Ethereum / USD (CFD)',
+    category: 'Crypto 24/7',
+    yahooTicker: 'ETH-USD',
+    contractSize: 10, // 0.01 lot = 0.1 ETH ($10 move = $1)
+    spread: 1.2,
+    decimals: 2,
+    pipSize: 0.1,
+    minSlDist: 15.0,
+    maxSlDist: 80.0,
+    quoteInJpy: false,
+    note: '0.01 Lot = 0.1 ETH (giá chạy $10 = ±$1.00)'
+  },
+  NVDA: {
+    symbol: 'NVDA',
+    name: 'Cổ phiếu NVIDIA',
+    category: 'Cổ phiếu Mỹ',
+    yahooTicker: 'NVDA',
+    contractSize: 100, // 0.01 lot = 1 cổ phiếu ($1 move = $1)
+    spread: 0.1,
+    decimals: 2,
+    pipSize: 0.01,
+    minSlDist: 1.5,
+    maxSlDist: 8.0,
+    quoteInJpy: false,
+    note: '0.01 Lot = 1 cổ phiếu NVDA (chạy $1 = ±$1.00)'
+  },
+  AAPL: {
+    symbol: 'AAPL',
+    name: 'Cổ phiếu Apple',
+    category: 'Cổ phiếu Mỹ',
+    yahooTicker: 'AAPL',
+    contractSize: 100,
+    spread: 0.08,
+    decimals: 2,
+    pipSize: 0.01,
+    minSlDist: 1.5,
+    maxSlDist: 8.0,
+    quoteInJpy: false,
+    note: '0.01 Lot = 1 cổ phiếu AAPL (chạy $1 = ±$1.00)'
+  },
+  TSLA: {
+    symbol: 'TSLA',
+    name: 'Cổ phiếu Tesla',
+    category: 'Cổ phiếu Mỹ',
+    yahooTicker: 'TSLA',
+    contractSize: 100,
+    spread: 0.15,
+    decimals: 2,
+    pipSize: 0.01,
+    minSlDist: 2.5,
+    maxSlDist: 9.5,
+    quoteInJpy: false,
+    note: '0.01 Lot = 1 cổ phiếu TSLA (chạy $1 = ±$1.00)'
   }
 });
 
@@ -128,7 +310,23 @@ const CFD_STRATEGIES = Object.freeze([
 ]);
 
 function getInstrumentSpec(symbol) {
-  return CFD_INSTRUMENTS[symbol] || CFD_INSTRUMENTS.XAUUSD;
+  const upper = String(symbol || 'XAUUSD').toUpperCase().trim();
+  if (CFD_INSTRUMENTS[upper]) return CFD_INSTRUMENTS[upper];
+  // Dynamic fallback for custom US stock tickers (e.g. AMZN, META, MSFT, GOOGL)
+  return {
+    symbol: upper,
+    name: `Tài sản ${upper}`,
+    category: 'Tùy chỉnh',
+    yahooTicker: upper,
+    contractSize: 100,
+    spread: 0.1,
+    decimals: 2,
+    pipSize: 0.01,
+    minSlDist: 1.5,
+    maxSlDist: 9.0,
+    quoteInJpy: false,
+    note: `0.01 Lot = 1 đơn vị ${upper} (chạy $1 = ±$1.00)`
+  };
 }
 
 function roundPrice(price, symbol) {

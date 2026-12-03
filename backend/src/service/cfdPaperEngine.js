@@ -8,14 +8,10 @@ const SL_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes cooldown after SL
 const MAX_SINGLE_SL_USD = 12.0; // Max $12 risk per 0.01 lot trade on $200 account
 const MIN_FREE_MARGIN_USD = 30.0;
 
-const YAHOO_TO_SYMBOL = {
-  'GC=F': 'XAUUSD',
-  'EURUSD=X': 'EURUSD',
-  'GBPUSD=X': 'GBPUSD',
-  'JPY=X': 'USDJPY',
-  'CL=F': 'USOIL',
-  'ES=F': 'US500'
-};
+const YAHOO_TO_SYMBOL = {};
+for (const inst of Object.values(cfdStrategyService.CFD_INSTRUMENTS)) {
+  YAHOO_TO_SYMBOL[inst.yahooTicker] = inst.symbol;
+}
 
 function decodeYahooTick(base64Str) {
   try {
@@ -121,16 +117,22 @@ class CfdPaperEngine {
       const ws = new WebSocket('wss://streamer.finance.yahoo.com/');
       this.yahooWs = ws;
 
-      ws.on('open', () => {
+      ws.on('open', async () => {
         console.log('[CfdEngine] Yahoo Real-time WebSocket connected.');
-        ws.send(JSON.stringify({ subscribe: Object.keys(YAHOO_TO_SYMBOL) }));
+        const acc = await cfdPaperDao.getAccount(this.accountId).catch(() => null);
+        const syms = acc?.tracked_symbols || cfdPaperDao.DEFAULT_SYMBOLS;
+        const tickers = syms.map((s) => {
+          const spec = cfdStrategyService.getInstrumentSpec(s);
+          YAHOO_TO_SYMBOL[spec.yahooTicker] = spec.symbol;
+          return spec.yahooTicker;
+        });
+        ws.send(JSON.stringify({ subscribe: tickers }));
       });
 
       ws.on('message', (raw) => {
         const tick = decodeYahooTick(raw.toString());
         if (!tick.id || !Number.isFinite(tick.price) || tick.price <= 0) return;
-        const sym = YAHOO_TO_SYMBOL[tick.id];
-        if (!sym) return;
+        const sym = YAHOO_TO_SYMBOL[tick.id] || tick.id;
         this.applyLiveTick(sym, tick.price, tick.changePercent, 'YAHOO_WS');
       });
 
@@ -736,6 +738,7 @@ class CfdPaperEngine {
         free_margin: Number(Math.max(0, equity - usedMargin).toFixed(2))
       },
       markets,
+      catalog: Object.values(cfdStrategyService.CFD_INSTRUMENTS),
       strategies: cfdStrategyService.CFD_STRATEGIES,
       positions,
       orders,
@@ -745,7 +748,7 @@ class CfdPaperEngine {
   }
 
   async getChartAnalysis(symbol = 'XAUUSD', timeframe = '15m', strategyFilter = 'ALL') {
-    const cleanSym = cfdStrategyService.CFD_INSTRUMENTS[symbol] ? symbol : 'XAUUSD';
+    const cleanSym = String(symbol || 'XAUUSD').toUpperCase().trim();
     const cleanTf = ['15m', '1h', '4h'].includes(timeframe) ? timeframe : '15m';
 
     const account = await cfdPaperDao.getAccount(this.accountId);
@@ -897,7 +900,7 @@ class CfdPaperEngine {
   }
 
   async placeManualOrder({ symbol, side, timeframe = '15m', strategyKey = 'MANUAL_DEMO', entryReason = '' }) {
-    const cleanSym = cfdStrategyService.CFD_INSTRUMENTS[symbol] ? symbol : null;
+    const cleanSym = String(symbol || '').toUpperCase().trim();
     if (!cleanSym) throw new Error('Tài sản CFD không hợp lệ');
     const cleanSide = side === 'SELL' ? 'SELL' : 'BUY';
 
@@ -957,7 +960,7 @@ class CfdPaperEngine {
   }
 
   async getLiveTicks(symbol = 'XAUUSD', timeframe = '15m') {
-    const cleanSym = cfdStrategyService.CFD_INSTRUMENTS[symbol] ? symbol : 'XAUUSD';
+    const cleanSym = String(symbol || 'XAUUSD').toUpperCase().trim();
     const cleanTf = ['15m', '1h', '4h'].includes(timeframe) ? timeframe : '15m';
     const cached = this.candleCache[`${cleanSym}_${cleanTf}`];
     const lastBar = cached?.candles?.length ? cached.candles[cached.candles.length - 1] : null;
@@ -978,6 +981,57 @@ class CfdPaperEngine {
         : null,
       positions
     };
+  }
+
+  async addTrackedSymbol(rawSymbol) {
+    const cleanSym = String(rawSymbol || '').toUpperCase().trim().replace(/[^A-Z0-9=.-]/g, '');
+    if (!cleanSym || cleanSym.length > 15) {
+      throw new Error('Mã tài sản không hợp lệ');
+    }
+    const account = await cfdPaperDao.getAccount(this.accountId);
+    const current = account?.tracked_symbols || cfdPaperDao.DEFAULT_SYMBOLS;
+    if (current.includes(cleanSym)) {
+      throw new Error(`Tài sản ${cleanSym} đã có trong danh sách theo dõi.`);
+    }
+    if (current.length >= 12) {
+      throw new Error('Tối đa 12 tài sản cùng lúc để giao diện gọn đẹp và mượt.');
+    }
+
+    // Validate by fetching live candles from Yahoo Finance
+    const candles = await this.fetchYahooCandles(cleanSym, '15m');
+    if (!candles || candles.length < 10) {
+      throw new Error(`Không tìm thấy dữ liệu biểu đồ cho mã "${cleanSym}". Hãy chọn trong danh mục gợi ý hoặc nhập đúng mã cổ phiếu Mỹ (vd: AMZN, META, GOOGL).`);
+    }
+
+    const updated = [...current, cleanSym];
+    const spec = cfdStrategyService.getInstrumentSpec(cleanSym);
+    YAHOO_TO_SYMBOL[spec.yahooTicker] = spec.symbol;
+
+    if (this.yahooWs && this.yahooWs.readyState === WebSocket.OPEN) {
+      this.yahooWs.send(JSON.stringify({ subscribe: [spec.yahooTicker] }));
+    }
+
+    const saved = await cfdPaperDao.updateAccount(this.accountId, { tracked_symbols: updated });
+    await cfdPaperDao.createLog(this.accountId, cleanSym, 'SYSTEM', 'INFO', `Đã thêm tài sản ${cleanSym} (${spec.name}) vào danh sách thực hành.`);
+    return saved;
+  }
+
+  async removeTrackedSymbol(rawSymbol) {
+    const cleanSym = String(rawSymbol || '').toUpperCase().trim();
+    const account = await cfdPaperDao.getAccount(this.accountId);
+    const current = account?.tracked_symbols || cfdPaperDao.DEFAULT_SYMBOLS;
+    if (!current.includes(cleanSym)) return account;
+    if (current.length <= 1) {
+      throw new Error('Cần giữ lại ít nhất 1 tài sản trên màn hình.');
+    }
+    const openPositions = await cfdPaperDao.getOpenPositions(this.accountId);
+    if (openPositions.some((p) => p.symbol === cleanSym)) {
+      throw new Error(`Đang có lệnh mở trên ${cleanSym}. Hãy đóng lệnh trước khi gỡ tài sản.`);
+    }
+    const updated = current.filter((s) => s !== cleanSym);
+    const saved = await cfdPaperDao.updateAccount(this.accountId, { tracked_symbols: updated });
+    await cfdPaperDao.createLog(this.accountId, cleanSym, 'SYSTEM', 'INFO', `Đã gỡ tài sản ${cleanSym} khỏi danh sách hiển thị.`);
+    return saved;
   }
 }
 

@@ -85,6 +85,26 @@ async function getTicks(req, res) {
   }
 }
 
+async function addSymbol(req, res) {
+  try {
+    const { symbol } = req.body;
+    const data = await cfdPaperEngine.addTrackedSymbol(symbol);
+    return res.status(200).json({ success: true, data });
+  } catch (err) {
+    return res.status(400).json({ success: false, message: err.message });
+  }
+}
+
+async function removeSymbol(req, res) {
+  try {
+    const { symbol } = req.body;
+    const data = await cfdPaperEngine.removeTrackedSymbol(symbol);
+    return res.status(200).json({ success: true, data });
+  } catch (err) {
+    return res.status(400).json({ success: false, message: err.message });
+  }
+}
+
 module.exports = {
   getDashboard,
   getChart,
@@ -93,5 +113,7 @@ module.exports = {
   updateSettings,
   openManualOrder,
   closePosition,
-  resetAccount
+  resetAccount,
+  addSymbol,
+  removeSymbol
 };

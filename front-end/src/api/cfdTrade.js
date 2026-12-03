@@ -69,3 +69,25 @@ export async function resetCfdAccount(initialBalance = 200.0, lotSize = 0.01, le
   if (!res.ok) throw new Error('Không thể reset tài khoản CFD');
   return res.json();
 }
+
+export async function addCfdSymbol(symbol) {
+  const res = await authFetch('/api/cfd-trade/symbols/add', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbol })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Không thể thêm tài sản');
+  return data;
+}
+
+export async function removeCfdSymbol(symbol) {
+  const res = await authFetch('/api/cfd-trade/symbols/remove', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbol })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Không thể gỡ tài sản');
+  return data;
+}

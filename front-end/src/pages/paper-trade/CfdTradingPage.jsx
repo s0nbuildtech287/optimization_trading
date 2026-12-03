@@ -29,6 +29,8 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  TextField,
+  IconButton,
   Snackbar,
   useTheme,
   alpha
@@ -43,7 +45,9 @@ import {
   HistoryOutlined,
   DeleteOutlined,
   DownOutlined,
-  InfoCircleOutlined
+  InfoCircleOutlined,
+  PlusOutlined,
+  CloseOutlined
 } from '@ant-design/icons';
 import {
   createChart,
@@ -73,7 +77,9 @@ import {
   updateCfdSettings,
   openCfdManualOrder,
   closeCfdPosition,
-  resetCfdAccount
+  resetCfdAccount,
+  addCfdSymbol,
+  removeCfdSymbol
 } from 'api/cfdTrade';
 
 function fmtPrice(val, decimals = 2) {
@@ -159,6 +165,9 @@ export default function CfdTradingPage() {
   const [toggling, setToggling] = useState(false);
   const [ordering, setOrdering] = useState(false);
   const [closingId, setClosingId] = useState(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [customSymbolInput, setCustomSymbolInput] = useState('');
+  const [addingSym, setAddingSym] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState({ open: false, title: '', content: '', onConfirm: null });
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
 
@@ -563,6 +572,38 @@ export default function CfdTradingPage() {
     });
   };
 
+  const handleAddSymbol = async (sym) => {
+    const target = String(sym || customSymbolInput).trim().toUpperCase();
+    if (!target) return;
+    try {
+      setAddingSym(true);
+      await addCfdSymbol(target);
+      setCustomSymbolInput('');
+      setAddModalOpen(false);
+      setSelectedSymbol(target);
+      setSnackbar({ open: true, message: `Đã thêm tài sản ${target} vào danh sách!`, severity: 'success' });
+      await fetchDashboard(false);
+    } catch (err) {
+      setSnackbar({ open: true, message: err.message, severity: 'error' });
+    } finally {
+      setAddingSym(false);
+    }
+  };
+
+  const handleRemoveSymbol = async (sym) => {
+    try {
+      await removeCfdSymbol(sym);
+      setSnackbar({ open: true, message: `Đã gỡ ${sym} khỏi thanh tài sản.`, severity: 'info' });
+      if (selectedSymbol === sym) {
+        const nextSym = (dashboard?.markets || []).find((m) => m.symbol !== sym)?.symbol || 'XAUUSD';
+        setSelectedSymbol(nextSym);
+      }
+      await fetchDashboard(false);
+    } catch (err) {
+      setSnackbar({ open: true, message: err.message, severity: 'error' });
+    }
+  };
+
   const handleReset = () => {
     setConfirmDialog({
       open: true,
@@ -672,53 +713,128 @@ export default function CfdTradingPage() {
       {/* ================================================= */}
       {mainTab === 0 && (
         <Box>
-          {/* COMPACT 1-ROW ASSET SWITCHER WITH REAL-TIME PRICES */}
-          <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mb: 2, gap: 1 }}>
+          {/* BALANCED FULL-WIDTH ASSET GRID + ADD ASSET CARD */}
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: {
+                xs: 'repeat(2, 1fr)',
+                sm: 'repeat(3, 1fr)',
+                md: `repeat(${Math.min(markets.length + 1, 7)}, 1fr)`
+              },
+              gap: 1.5,
+              mb: 2
+            }}
+          >
             {markets.map((m) => {
               const selected = m.symbol === selectedSymbol;
               const livePx = livePrices[m.symbol]?.price ?? m.price;
               const chg = livePrices[m.symbol]?.changePct ?? m.changePct ?? 0;
               const up = Number(chg) >= 0;
+              const canRemove = markets.length > 1 && !m.hasOpenPosition;
               return (
                 <Card
                   key={m.symbol}
                   variant="outlined"
                   onClick={() => setSelectedSymbol(m.symbol)}
                   sx={{
+                    position: 'relative',
                     px: 1.6,
-                    py: 1,
+                    py: 1.2,
                     cursor: 'pointer',
-                    minWidth: 138,
-                    flex: { xs: '1 1 45%', sm: '0 1 auto' },
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
                     borderColor: selected ? theme.palette.primary.main : 'divider',
                     borderWidth: selected ? 2 : 1,
                     bgcolor: selected ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.05) : 'background.paper',
-                    '&:hover': { borderColor: theme.palette.primary.main }
+                    transition: 'all 0.15s',
+                    '&:hover': { borderColor: theme.palette.primary.main },
+                    '&:hover .cfd-remove-btn': { opacity: 1 }
                   }}
                 >
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                    <Typography variant="subtitle2" fontWeight={700}>{m.symbol}</Typography>
-                    {m.hasOpenPosition && (
-                      <Chip
-                        label={m.openSide}
-                        size="small"
-                        color={m.openSide === 'BUY' ? 'success' : 'error'}
-                        sx={{ height: 18, fontSize: 10 }}
-                      />
-                    )}
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={0.5}>
+                    <Typography variant="subtitle2" fontWeight={700} noWrap>{m.symbol}</Typography>
+                    <Stack direction="row" spacing={0.4} alignItems="center">
+                      {m.hasOpenPosition && (
+                        <Chip
+                          label={m.openSide}
+                          size="small"
+                          color={m.openSide === 'BUY' ? 'success' : 'error'}
+                          sx={{ height: 18, fontSize: 10 }}
+                        />
+                      )}
+                      {canRemove && (
+                        <Tooltip title={`Gỡ ${m.symbol}`}>
+                          <IconButton
+                            className="cfd-remove-btn"
+                            size="small"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveSymbol(m.symbol);
+                            }}
+                            sx={{
+                              p: 0.25,
+                              opacity: 0,
+                              transition: 'opacity 0.15s',
+                              color: 'text.secondary',
+                              '&:hover': { color: 'error.main' }
+                            }}
+                          >
+                            <CloseOutlined style={{ fontSize: 11 }} />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                    </Stack>
                   </Stack>
-                  <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={1} sx={{ mt: 0.3 }}>
+
+                  <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: 11 }}>
+                    {m.name}
+                  </Typography>
+
+                  <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={0.5} sx={{ mt: 0.5 }}>
                     <Typography variant="body2" fontWeight={700}>
                       {fmtPrice(livePx, m.decimals)}
                     </Typography>
-                    <Typography variant="caption" color={up ? 'success.main' : 'error.main'}>
+                    <Typography variant="caption" fontWeight={600} color={up ? 'success.main' : 'error.main'}>
                       {up ? '+' : ''}{Number(chg).toFixed(2)}%
                     </Typography>
                   </Stack>
                 </Card>
               );
             })}
-          </Stack>
+
+            {/* + ADD NEW ASSET CARD */}
+            {markets.length < 12 && (
+              <Card
+                variant="outlined"
+                onClick={() => setAddModalOpen(true)}
+                sx={{
+                  px: 1.5,
+                  py: 1.2,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderStyle: 'dashed',
+                  borderColor: alpha(theme.palette.primary.main, 0.45),
+                  bgcolor: alpha(theme.palette.primary.main, isDark ? 0.05 : 0.02),
+                  color: 'primary.main',
+                  transition: 'all 0.15s',
+                  '&:hover': {
+                    borderColor: theme.palette.primary.main,
+                    bgcolor: alpha(theme.palette.primary.main, isDark ? 0.12 : 0.06)
+                  }
+                }}
+              >
+                <PlusOutlined style={{ fontSize: 18, marginBottom: 4 }} />
+                <Typography variant="caption" fontWeight={700} textAlign="center">
+                  Thêm tài sản
+                </Typography>
+              </Card>
+            )}
+          </Box>
 
           {/* MAIN 2-COLUMN WORKSPACE */}
           <Grid container spacing={2} sx={{ mb: 2 }}>
@@ -1194,6 +1310,83 @@ export default function CfdTradingPage() {
           </MainCard>
         </Stack>
       )}
+
+      {/* ADD ASSET MODAL */}
+      <Dialog open={addModalOpen} onClose={() => !addingSym && setAddModalOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Thêm tài sản CFD / Cổ phiếu Mỹ (tối đa 12 mã)</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <Box>
+              <Typography variant="caption" fontWeight={700} color="text.secondary" display="block" sx={{ mb: 1 }}>
+                CHỌN NHANH CÁC TÀI SẢN PHỔ BIẾN TRÊN EXNESS MT5
+              </Typography>
+              {(() => {
+                const trackedSet = new Set(markets.map((m) => m.symbol));
+                const catalog = dashboard?.catalog || [];
+                const grouped = {};
+                catalog.forEach((item) => {
+                  if (!grouped[item.category]) grouped[item.category] = [];
+                  grouped[item.category].push(item);
+                });
+                return Object.entries(grouped).map(([cat, items]) => (
+                  <Box key={cat} sx={{ mb: 1.5 }}>
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.6 }}>
+                      {cat}
+                    </Typography>
+                    <Stack direction="row" spacing={0.8} flexWrap="wrap" sx={{ gap: 0.8 }}>
+                      {items.map((item) => {
+                        const already = trackedSet.has(item.symbol);
+                        return (
+                          <Chip
+                            key={item.symbol}
+                            label={`${item.symbol} (${item.name})`}
+                            size="small"
+                            color={already ? 'default' : 'primary'}
+                            variant={already ? 'filled' : 'outlined'}
+                            disabled={already || addingSym}
+                            icon={already ? <CheckCircleOutlined /> : <PlusOutlined />}
+                            onClick={() => handleAddSymbol(item.symbol)}
+                          />
+                        );
+                      })}
+                    </Stack>
+                  </Box>
+                ));
+              })()}
+            </Box>
+
+            <Divider />
+
+            <Box>
+              <Typography variant="caption" fontWeight={700} color="text.secondary" display="block" sx={{ mb: 0.8 }}>
+                HOẶC NHẬP MÃ CỔ PHIẾU MỸ BẤT KỲ (VD: AMZN, META, GOOGL, MSFT, AMD)
+              </Typography>
+              <Stack direction="row" spacing={1}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  placeholder="Nhập mã (vd: AMZN)..."
+                  value={customSymbolInput}
+                  onChange={(e) => setCustomSymbolInput(e.target.value.toUpperCase())}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddSymbol();
+                  }}
+                />
+                <Button
+                  variant="contained"
+                  disabled={!customSymbolInput.trim() || addingSym}
+                  onClick={() => handleAddSymbol()}
+                >
+                  {addingSym ? <CircularProgress size={18} color="inherit" /> : 'Thêm'}
+                </Button>
+              </Stack>
+            </Box>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAddModalOpen(false)} disabled={addingSym}>Đóng</Button>
+        </DialogActions>
+      </Dialog>
 
       {/* CONFIRM DIALOG */}
       <Dialog open={confirmDialog.open} onClose={() => setConfirmDialog((p) => ({ ...p, open: false }))}>
