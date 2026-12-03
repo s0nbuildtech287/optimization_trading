@@ -9,7 +9,7 @@ const DEFAULT_STRATEGIES = [
   'CFD_RSI_MACD',
   'CFD_BB_REVERSION'
 ];
-const DEFAULT_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'USOIL', 'US500'];
+const DEFAULT_SYMBOLS = ['XAUUSD', 'BTCUSD', 'EURUSD', 'USDJPY', 'USOIL', 'US500'];
 
 async function initCfdPaperTables() {
   const client = await pool.connect();
