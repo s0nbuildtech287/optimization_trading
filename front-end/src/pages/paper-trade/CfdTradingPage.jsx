@@ -871,26 +871,152 @@ export default function CfdTradingPage() {
           </MainCard>
         </Grid>
 
-        {/* RIGHT COLUMN: LIVE STRATEGY ANALYSIS & MANUAL PRACTICE */}
+        {/* RIGHT COLUMN: KEY TECHNICAL LEVELS, QUICK STATUS & MANUAL 0.01 LOT */}
         <Grid size={{ xs: 12, lg: 4 }}>
-          <MainCard content={false} sx={{ p: 2, height: '100%', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+          <MainCard content={false} sx={{ p: 2, height: '100%', display: 'flex', flexDirection: 'column', gap: 2 }}>
             <Box>
               <Typography variant="h5" fontWeight={700}>
-                Phân tích điểm vào lệnh ({selectedSymbol} • {chartTimeframe.toUpperCase()})
+                Bảng điều khiển {selectedSymbol} ({chartTimeframe.toUpperCase()})
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                Checklist điều kiện trực tiếp để anh hiểu rõ tại sao nên BUY, SELL hoặc ĐỨNG NGOÀI ở vùng giá hiện tại
+                Thông số kỹ thuật trực tiếp & luyện tập vào lệnh 0.01 Lot
               </Typography>
             </Box>
 
+            {/* KEY TECHNICAL SNAPSHOT */}
+            <Box sx={{ p: 1.5, borderRadius: 1.5, border: `1px solid ${theme.palette.divider}`, bgcolor: alpha(theme.palette.background.default, isDark ? 0.45 : 0.6) }}>
+              <Typography variant="caption" fontWeight={700} color="text.secondary" display="block" sx={{ mb: 1 }}>
+                CẤU TRÚC GIÁ & CHỈ BÁO HIỆN TẠI
+              </Typography>
+              <Grid container spacing={1}>
+                <Grid size={{ xs: 6 }}>
+                  <Typography variant="caption" color="text.secondary" display="block">Kháng cự gần nhất</Typography>
+                  <Typography variant="subtitle2" fontWeight={700} color="error.main">
+                    {fmtPrice(latestInd.nearestResistance, decimals)}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 6 }}>
+                  <Typography variant="caption" color="text.secondary" display="block">Hỗ trợ gần nhất</Typography>
+                  <Typography variant="subtitle2" fontWeight={700} color="success.main">
+                    {fmtPrice(latestInd.nearestSupport, decimals)}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 4 }}>
+                  <Typography variant="caption" color="text.secondary" display="block">EMA 21</Typography>
+                  <Typography variant="body2" fontWeight={600} sx={{ color: '#f59e0b' }}>
+                    {fmtPrice(latestInd.ema21, decimals)}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 4 }}>
+                  <Typography variant="caption" color="text.secondary" display="block">EMA 50</Typography>
+                  <Typography variant="body2" fontWeight={600} sx={{ color: '#a855f7' }}>
+                    {fmtPrice(latestInd.ema50, decimals)}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 4 }}>
+                  <Typography variant="caption" color="text.secondary" display="block">EMA 200</Typography>
+                  <Typography variant="body2" fontWeight={600} sx={{ color: '#06b6d4' }}>
+                    {fmtPrice(latestInd.ema200, decimals)}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 4 }}>
+                  <Typography variant="caption" color="text.secondary" display="block">RSI (14)</Typography>
+                  <Typography variant="body2" fontWeight={700}>
+                    {latestInd.rsi ?? '—'}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 4 }}>
+                  <Typography variant="caption" color="text.secondary" display="block">ADX (14)</Typography>
+                  <Typography variant="body2" fontWeight={700}>
+                    {latestInd.adx ?? '—'}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 4 }}>
+                  <Typography variant="caption" color="text.secondary" display="block">ATR (14)</Typography>
+                  <Typography variant="body2" fontWeight={700}>
+                    {fmtPrice(latestInd.atr, decimals)}
+                  </Typography>
+                </Grid>
+              </Grid>
+              <Divider sx={{ my: 1 }} />
+              <Typography variant="caption" color="text.secondary">
+                Hành động giá (Price Action): <b>{latestInd.priceAction?.label || '—'}</b>
+              </Typography>
+            </Box>
+
+            {/* COMPACT 4-STRATEGY QUICK STATUS & FILTER */}
+            <Box>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                <Typography variant="caption" fontWeight={700} color="text.secondary">
+                  TRẠNG THÁI 4 CHIẾN LƯỢC (BẤM ĐỂ LỌC MŨI TÊN)
+                </Typography>
+                {strategyFilter !== 'ALL' && (
+                  <Button size="small" sx={{ py: 0, minHeight: 20, fontSize: 11 }} onClick={() => setStrategyFilter('ALL')}>
+                    Hiện tất cả
+                  </Button>
+                )}
+              </Stack>
+              <Stack spacing={0.8}>
+                {(chartData?.evaluations || []).map((ev) => {
+                  const isEnabled = enabledStrategies.includes(ev.strategyKey);
+                  const isFiltered = strategyFilter === ev.strategyKey;
+                  const passedCnt = (ev.checklist || []).filter((c) => c.passed).length;
+                  const totalCnt = (ev.checklist || []).length;
+                  const actionColor = ev.action === 'BUY' ? 'success' : ev.action === 'SELL' ? 'error' : 'default';
+                  return (
+                    <Box
+                      key={ev.strategyKey}
+                      onClick={() => setStrategyFilter(isFiltered ? 'ALL' : ev.strategyKey)}
+                      sx={{
+                        p: 1,
+                        px: 1.2,
+                        borderRadius: 1.2,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        border: `1px solid ${isFiltered ? theme.palette.primary.main : theme.palette.divider}`,
+                        bgcolor: isFiltered ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06) : 'transparent',
+                        '&:hover': { borderColor: theme.palette.primary.main }
+                      }}
+                    >
+                      <Box sx={{ minWidth: 0, pr: 1 }}>
+                        <Typography variant="subtitle2" fontWeight={700} noWrap>
+                          {ev.shortName}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          Đạt {passedCnt}/{totalCnt} tiêu chí
+                        </Typography>
+                      </Box>
+                      <Stack direction="row" spacing={0.8} alignItems="center" onClick={(e) => e.stopPropagation()}>
+                        <Chip
+                          size="small"
+                          label={ev.action === 'HOLD' ? 'CHỜ' : ev.action}
+                          color={actionColor}
+                          sx={{ fontWeight: 700, height: 22, minWidth: 50 }}
+                        />
+                        <Tooltip title={isEnabled ? 'Auto Bot đang bật chiến lược này' : 'Đã tắt khỏi Auto Bot'}>
+                          <Switch
+                            size="small"
+                            checked={isEnabled}
+                            onChange={() => handleToggleStrategy(ev.strategyKey)}
+                          />
+                        </Tooltip>
+                      </Stack>
+                    </Box>
+                  );
+                })}
+              </Stack>
+            </Box>
+
             {/* QUICK MANUAL PRACTICE BUTTONS (0.01 LOT) */}
-            <Box sx={{ p: 1.2, borderRadius: 1.5, bgcolor: alpha(theme.palette.primary.main, isDark ? 0.08 : 0.04), border: `1px solid ${theme.palette.divider}` }}>
+            <Box sx={{ mt: 'auto', p: 1.5, borderRadius: 1.5, bgcolor: alpha(theme.palette.primary.main, isDark ? 0.1 : 0.05), border: `1px solid ${theme.palette.divider}` }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
                 <Typography variant="caption" fontWeight={700}>
-                  LUYỆN VÀO LỆNH THỦ CÔNG (CỐ ĐỊNH {acc.lot_size || '0.01'} LOT)
+                  LUYỆN VÀO LỆNH THỦ CÔNG ({acc.lot_size || '0.01'} LOT)
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  SL/TP tự động 1:2 theo ATR
+                  SL/TP tự động 1:2
                 </Typography>
               </Stack>
               <Stack direction="row" spacing={1}>
@@ -898,7 +1024,6 @@ export default function CfdTradingPage() {
                   fullWidth
                   variant="contained"
                   color="success"
-                  size="small"
                   startIcon={<RiseOutlined />}
                   disabled={ordering}
                   onClick={() => handleManualOrder('BUY')}
@@ -909,7 +1034,6 @@ export default function CfdTradingPage() {
                   fullWidth
                   variant="contained"
                   color="error"
-                  size="small"
                   startIcon={<FallOutlined />}
                   disabled={ordering}
                   onClick={() => handleManualOrder('SELL')}
@@ -918,35 +1042,65 @@ export default function CfdTradingPage() {
                 </Button>
               </Stack>
             </Box>
+          </MainCard>
+        </Grid>
+      </Grid>
 
-            {/* 4 STRATEGY CHECKLIST CARDS */}
-            <Stack spacing={1.2} sx={{ flex: 1, overflowY: 'auto', maxHeight: 510, pr: 0.5 }}>
-              {(chartData?.evaluations || []).map((ev) => {
-                const isEnabled = enabledStrategies.includes(ev.strategyKey);
-                const actionColor = ev.action === 'BUY' ? 'success' : ev.action === 'SELL' ? 'error' : 'default';
-                return (
-                  <Card
-                    key={ev.strategyKey}
-                    variant="outlined"
-                    sx={{
-                      p: 1.4,
-                      borderColor: ev.action === 'BUY' ? 'success.main' : ev.action === 'SELL' ? 'error.main' : 'divider',
-                      bgcolor: ev.action !== 'HOLD' ? alpha(ev.action === 'BUY' ? '#10b981' : '#ef4444', isDark ? 0.08 : 0.04) : 'background.paper'
-                    }}
-                  >
-                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+      {/* FULL-WIDTH 2x2 GRID: DETAILED BUY/SELL REASONING CARDS (ZERO CLIPPING) */}
+      <MainCard
+        title={`Phân tích chi tiết lý do BUY / SELL / CHỜ — ${selectedSymbol} (${chartTimeframe.toUpperCase()})`}
+        secondary={
+          <Typography variant="caption" color="text.secondary">
+            Hiển thị đầy đủ điều kiện của từng trường phái để dễ so sánh
+          </Typography>
+        }
+        sx={{ mb: 2 }}
+      >
+        <Grid container spacing={2}>
+          {(chartData?.evaluations || []).map((ev) => {
+            const isEnabled = enabledStrategies.includes(ev.strategyKey);
+            const passedCnt = (ev.checklist || []).filter((c) => c.passed).length;
+            const totalCnt = (ev.checklist || []).length;
+            const actionColor = ev.action === 'BUY' ? 'success' : ev.action === 'SELL' ? 'error' : 'default';
+            const borderAccent = ev.action === 'BUY' ? '#10b981' : ev.action === 'SELL' ? '#ef4444' : theme.palette.divider;
+
+            return (
+              <Grid key={ev.strategyKey} size={{ xs: 12, md: 6 }}>
+                <Card
+                  variant="outlined"
+                  sx={{
+                    p: 2,
+                    height: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    borderColor: borderAccent,
+                    borderLeftWidth: ev.action !== 'HOLD' ? 4 : 1,
+                    bgcolor: ev.action !== 'HOLD' ? alpha(borderAccent, isDark ? 0.08 : 0.04) : 'background.paper'
+                  }}
+                >
+                  <Box>
+                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                       <Box>
-                        <Stack direction="row" spacing={0.8} alignItems="center">
-                          <Typography variant="subtitle2" fontWeight={700}>{ev.name}</Typography>
-                        </Stack>
-                        <Typography variant="caption" color="text.secondary">{ev.tools}</Typography>
+                        <Typography variant="h6" fontWeight={700}>
+                          {ev.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {ev.tools} • Phong cách: {ev.style}
+                        </Typography>
                       </Box>
-                      <Stack direction="row" spacing={0.5} alignItems="center">
+                      <Stack direction="row" spacing={0.8} alignItems="center">
                         <Chip
                           size="small"
-                          label={ev.action === 'HOLD' ? 'CHỜ' : ev.action}
+                          label={`${passedCnt}/${totalCnt} đạt`}
+                          variant="outlined"
+                          color={passedCnt === totalCnt && totalCnt > 0 ? 'success' : 'default'}
+                        />
+                        <Chip
+                          size="small"
+                          label={ev.action === 'HOLD' ? 'ĐANG CHỜ' : ev.action}
                           color={actionColor}
-                          sx={{ fontWeight: 700, height: 22 }}
+                          sx={{ fontWeight: 700 }}
                         />
                         <Tooltip title={isEnabled ? 'Đang bật cho Auto Bot' : 'Đang tắt khỏi Auto Bot'}>
                           <Switch
@@ -958,39 +1112,75 @@ export default function CfdTradingPage() {
                       </Stack>
                     </Stack>
 
-                    <Typography variant="body2" sx={{ mt: 0.8, fontSize: 12.5 }}>
-                      {ev.summary}
-                    </Typography>
+                    <Box
+                      sx={{
+                        mt: 1.2,
+                        p: 1.2,
+                        borderRadius: 1,
+                        bgcolor: alpha(theme.palette.text.primary, isDark ? 0.05 : 0.03)
+                      }}
+                    >
+                      <Typography variant="body2" sx={{ lineHeight: 1.55 }}>
+                        {ev.summary}
+                      </Typography>
+                    </Box>
 
-                    {/* CONDITION CHECKLIST */}
-                    <Stack spacing={0.4} sx={{ mt: 0.8 }}>
+                    {/* CONDITION CHECKLIST — SPACIOUS & UNCLIPPED */}
+                    <Stack spacing={0.8} sx={{ mt: 1.4 }}>
                       {(ev.checklist || []).map((item, idx) => (
-                        <Stack key={idx} direction="row" spacing={0.7} alignItems="flex-start">
+                        <Stack
+                          key={idx}
+                          direction="row"
+                          spacing={1}
+                          alignItems="flex-start"
+                          sx={{
+                            p: 0.75,
+                            px: 1,
+                            borderRadius: 1,
+                            bgcolor: item.passed ? alpha('#10b981', isDark ? 0.09 : 0.06) : 'transparent',
+                            border: `1px solid ${item.passed ? alpha('#10b981', 0.3) : theme.palette.divider}`
+                          }}
+                        >
                           {item.passed ? (
-                            <CheckCircleOutlined style={{ color: '#10b981', marginTop: 3, fontSize: 13 }} />
+                            <CheckCircleOutlined style={{ color: '#10b981', marginTop: 3, fontSize: 15, flexShrink: 0 }} />
                           ) : (
-                            <CloseCircleOutlined style={{ color: '#94a3b8', marginTop: 3, fontSize: 13 }} />
+                            <CloseCircleOutlined style={{ color: '#94a3b8', marginTop: 3, fontSize: 15, flexShrink: 0 }} />
                           )}
-                          <Typography variant="caption" color={item.passed ? 'text.primary' : 'text.secondary'}>
-                            {item.label}: {item.detail}
-                          </Typography>
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography variant="body2" fontWeight={item.passed ? 600 : 400} color={item.passed ? 'text.primary' : 'text.secondary'}>
+                              {item.label}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              {item.detail}
+                            </Typography>
+                          </Box>
                         </Stack>
                       ))}
                     </Stack>
+                  </Box>
 
-                    {/* ESTIMATED RISK/REWARD AT 0.01 LOT */}
-                    {ev.riskUsd > 0 && (
-                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.8, pt: 0.6, borderTop: `1px dashed ${theme.palette.divider}` }}>
-                        Tại {acc.lot_size || '0.01'} Lot: Rủi ro SL ≈ <b>-${ev.riskUsd.toFixed(2)}</b> • Mục tiêu TP ≈ <b>+${ev.rewardUsd.toFixed(2)}</b> (R:R 1:{ev.rrRatio}) • Spread ≈ ${ev.spreadUsd.toFixed(2)}
+                  {/* RISK / REWARD FOOTER */}
+                  {ev.riskUsd > 0 && (
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      flexWrap="wrap"
+                      sx={{ mt: 1.5, pt: 1.2, borderTop: `1px dashed ${theme.palette.divider}`, gap: 1 }}
+                    >
+                      <Typography variant="caption" color="text.secondary">
+                        Tại {acc.lot_size || '0.01'} Lot: SL ≈ <b style={{ color: '#ef4444' }}>-${ev.riskUsd.toFixed(2)}</b> • TP ≈ <b style={{ color: '#10b981' }}>+${ev.rewardUsd.toFixed(2)}</b>
                       </Typography>
-                    )}
-                  </Card>
-                );
-              })}
-            </Stack>
-          </MainCard>
+                      <Typography variant="caption" color="text.secondary">
+                        R:R 1:{ev.rrRatio} • Spread ≈ ${ev.spreadUsd.toFixed(2)}
+                      </Typography>
+                    </Stack>
+                  )}
+                </Card>
+              </Grid>
+            );
+          })}
         </Grid>
-      </Grid>
+      </MainCard>
 
       {/* OPEN POSITIONS TABLE */}
       <MainCard title={`Vị thế CFD đang mở (${positions.length}/4)`} sx={{ mb: 2 }}>
