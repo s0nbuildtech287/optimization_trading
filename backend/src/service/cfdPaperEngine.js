@@ -2,6 +2,7 @@ const axios = require('axios');
 const WebSocket = require('ws');
 const cfdPaperDao = require('../dao/cfdPaperDao');
 const cfdStrategyService = require('./cfdStrategyService');
+const binanceWsService = require('./binanceWsService');
 
 const MAX_OPEN_POSITIONS = 4;
 const SL_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes cooldown after SL
@@ -70,6 +71,7 @@ class CfdPaperEngine {
     this.snapshotTimer = null;
     this.yahooWs = null;
     this.wsReconnectTimer = null;
+    this.xauBasis = null; // Live offset between Yahoo GC=F candles and Swissquote Spot XAU/USD
     this.isPolling = false;
     this.isRiskUpdating = false;
   }
@@ -86,10 +88,10 @@ class CfdPaperEngine {
     // Real-time tick stream via Yahoo Finance WebSocket
     this.connectYahooWs();
 
-    // Fast real-time BBO & futures quote refresh every 3 seconds (Swissquote + fast SL/TP check)
+    // Fast real-time BBO & crypto/gold pip streaming every 2 seconds (Swissquote + Binance WS)
     this.fastTickTimer = setInterval(() => {
       this.pollFastRealTimeQuotes().catch(() => {});
-    }, 3000);
+    }, 2000);
     if (this.fastTickTimer.unref) this.fastTickTimer.unref();
 
     // Full candle & strategy poll every 30 seconds
@@ -180,7 +182,7 @@ class CfdPaperEngine {
   }
 
   async pollFastRealTimeQuotes() {
-    // 1. Swissquote interbank live Bid/Ask for FX pairs + XAU Spot reference
+    // 1. Swissquote interbank live Bid/Ask for FX pairs + XAU Spot pip-by-pip streaming
     const pairs = [
       ['EURUSD', 'EUR', 'USD', false],
       ['GBPUSD', 'GBP', 'USD', false],
@@ -188,26 +190,31 @@ class CfdPaperEngine {
       ['XAUUSD', 'XAU', 'USD', true]
     ];
     await Promise.all(
-      pairs.map(async ([sym, b, q, spotOnly]) => {
+      pairs.map(async ([sym, b, q, isXauSpot]) => {
         try {
           const r = await axios.get(
             `https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${b}/${q}`,
-            { timeout: 2500 }
+            { timeout: 2000 }
           );
           const top = r.data?.[0]?.spreadProfilePrices?.[0];
           if (top && Number.isFinite(Number(top.bid)) && Number.isFinite(Number(top.ask))) {
             const bid = Number(top.bid);
             const ask = Number(top.ask);
             const mid = (bid + ask) / 2;
-            if (spotOnly) {
-              // Keep GC=F candle price consistent while exposing live Exness-like Spot Bid/Ask
+            if (isXauSpot) {
               const prev = this.latestPrices[sym] || {};
+              if (this.xauBasis === null && Number.isFinite(Number(prev.price))) {
+                this.xauBasis = Number(prev.price) - mid;
+              }
               this.latestPrices[sym] = {
                 ...prev,
                 spotBid: cfdStrategyService.roundPrice(bid, sym),
-                spotAsk: cfdStrategyService.roundPrice(ask, sym),
-                updatedAt: new Date().toISOString()
+                spotAsk: cfdStrategyService.roundPrice(ask, sym)
               };
+              if (this.xauBasis !== null) {
+                const syncedPrice = mid + this.xauBasis;
+                this.applyLiveTick(sym, syncedPrice, null, 'SWISSQUOTE_XAU', bid + this.xauBasis, ask + this.xauBasis);
+              }
             } else {
               this.applyLiveTick(sym, mid, null, 'SWISSQUOTE', bid, ask);
             }
@@ -217,6 +224,16 @@ class CfdPaperEngine {
         }
       })
     );
+
+    // 1b. Tap Binance WebSocket real-time prices for BTCUSD / ETHUSD (zero extra network calls!)
+    const btcPx = binanceWsService.getPrice ? binanceWsService.getPrice('BTCUSDT') : null;
+    if (Number.isFinite(Number(btcPx)) && Number(btcPx) > 0) {
+      this.applyLiveTick('BTCUSD', Number(btcPx), null, 'BINANCE_WS');
+    }
+    const ethPx = binanceWsService.getPrice ? binanceWsService.getPrice('ETHUSDT') : null;
+    if (Number.isFinite(Number(ethPx)) && Number(ethPx) > 0) {
+      this.applyLiveTick('ETHUSD', Number(ethPx), null, 'BINANCE_WS');
+    }
 
     // 2. Live PnL & SL/TP check if positions exist
     if (!this.isRiskUpdating) {
@@ -301,8 +318,16 @@ class CfdPaperEngine {
         };
 
         if (timeframe === '15m' || !this.latestPrices[symbol]) {
+          const prev = this.latestPrices[symbol] || {};
+          if (symbol === 'XAUUSD' && Number.isFinite(Number(prev.spotBid)) && Number.isFinite(Number(prev.spotAsk))) {
+            const spotMid = (Number(prev.spotBid) + Number(prev.spotAsk)) / 2;
+            this.xauBasis = latestPrice - spotMid;
+          }
+          // For Binance-streamed Crypto & Swissquote-live XAU/FX, preserve fresher live price if already ticking
+          const hasFreshLive = prev.source && ['BINANCE_WS', 'SWISSQUOTE_XAU', 'SWISSQUOTE', 'YAHOO_WS'].includes(prev.source) && Number.isFinite(Number(prev.price));
           this.latestPrices[symbol] = {
-            price: latestPrice,
+            ...prev,
+            price: hasFreshLive ? prev.price : latestPrice,
             changePct,
             updatedAt: new Date().toISOString()
           };
