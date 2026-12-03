@@ -213,6 +213,33 @@ function testHtmlEscapingInTelegramAlert() {
   const html = tvAlert.formatSingleAlertMessage(evalRes, sig);
   assert.ok(html.includes('EMA20=3728 &gt; EMA50=3715 &amp; ADX &lt;= 26'), 'Must escape <, >, & for Telegram HTML mode');
   assert.ok(html.includes('THAM KHẢO'), 'Must include reference disclaimer');
+
+  // Batch with 1 item uses single layout
+  const singleBatch = tvAlert.formatBatchAlertMessage([{ evalRes, sig }]);
+  assert.strictEqual(singleBatch, html, '1-item batch must match single alert layout');
+
+  // Batch with 2 items bundles into 1 message with divider & single disclaimer
+  const evalRes2 = { symbol: 'EURUSD', tvTicker: 'OANDA:EURUSD' };
+  const sig2 = {
+    side: 'SELL',
+    shortName: 'RSI + MACD',
+    entry: 1.084,
+    sl: 1.0858,
+    tp: 1.0804,
+    rr: 2.0,
+    riskUsd: 1.8,
+    rewardUsd: 3.6,
+    reasons: ['MACD < Signal trên M15']
+  };
+  const multiBatch = tvAlert.formatBatchAlertMessage([
+    { evalRes, sig },
+    { evalRes: evalRes2, sig: sig2 }
+  ]);
+  assert.ok(multiBatch.includes('TỔNG HỢP 2 TÍN HIỆU TRADINGVIEW'), 'Multi-item batch must include summary header');
+  assert.ok(multiBatch.includes('1. 🟢 <b>BUY XAUUSD</b>'), 'Must include item 1');
+  assert.ok(multiBatch.includes('2. 🔴 <b>SELL EURUSD</b>'), 'Must include item 2');
+  assert.ok(multiBatch.includes('MACD &lt; Signal'), 'Must escape HTML inside bundled items');
+  assert.strictEqual(multiBatch.split('Lưu ý:').length - 1, 1, 'Disclaimer should appear only once at footer');
 }
 
 testTrendEmaBuyAndSell();

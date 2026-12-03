@@ -445,12 +445,45 @@ class TradingViewAlertService {
     );
   }
 
+  formatBatchAlertMessage(items) {
+    if (!Array.isArray(items) || items.length === 0) return '';
+    if (items.length === 1) {
+      return this.formatSingleAlertMessage(items[0].evalRes, items[0].sig);
+    }
+
+    const nowStr = new Date().toLocaleTimeString('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+
+    const blocks = items.map(({ evalRes, sig }, idx) => {
+      const icon = sig.side === 'BUY' ? '🟢' : '🔴';
+      const reasonsText = sig.reasons.map((r) => `  • ${escapeHtml(r)}`).join('\n');
+      return (
+        `${idx + 1}. ${icon} <b>${sig.side} ${evalRes.symbol}</b> — <b>${escapeHtml(sig.shortName)}</b>\n` +
+        `📌 Nguồn: <code>${escapeHtml(evalRes.tvTicker)}</code> (M15)\n` +
+        `💵 Giá hiện tại: <b>${sig.entry}</b>\n` +
+        `🛑 SL: <code>${sig.sl}</code> (-$${sig.riskUsd.toFixed(2)}) | 🎯 TP: <code>${sig.tp}</code> (+$${sig.rewardUsd.toFixed(2)} • R:R 1:${sig.rr})\n` +
+        `📝 Lý do:\n${reasonsText}`
+      );
+    });
+
+    return (
+      `🚨 <b>TỔNG HỢP ${items.length} TÍN HIỆU TRADINGVIEW (${nowStr} VN)</b>\n` +
+      `<i>Các mã cùng đạt điều kiện trong nhịp quét M15 (ước tính 0.01 Lot)</i>\n\n` +
+      blocks.join('\n\n────────────────────\n\n') +
+      `\n\n⚠️ <i>Lưu ý: Tín hiệu tự động phục vụ học tập & đối chiếu trên biểu đồ TradingView, không phải lời khuyên đầu tư chắc thắng. Luôn kiểm tra tin tức Mỹ & quản trị rủi ro.</i>`
+    );
+  }
+
   async scanAndNotify() {
     if (this.isScanning) return;
     this.isScanning = true;
     try {
       const snapshots = await this.fetchTrackedSnapshots();
       const now = Date.now();
+      const matchedItems = [];
 
       for (const [sym, snap] of Object.entries(snapshots)) {
         const prev = this.prevSnapshots[sym] || null;
@@ -466,9 +499,14 @@ class TradingViewAlertService {
         }
 
         this.lastAlertTime[cdKey] = now;
-        const msg = this.formatSingleAlertMessage(evalRes, best);
+        matchedItems.push({ evalRes, sig: best });
+      }
+
+      if (matchedItems.length > 0) {
+        const msg = this.formatBatchAlertMessage(matchedItems);
         await telegramService.sendMessage(null, msg);
-        console.log(`[TvAlert] Sent Telegram alert: ${best.side} ${sym} @ ${best.entry} (${best.shortName})`);
+        const summary = matchedItems.map((it) => `${it.sig.side} ${it.evalRes.symbol}@${it.sig.entry}`).join(', ');
+        console.log(`[TvAlert] Sent bundled Telegram alert (${matchedItems.length}): ${summary}`);
       }
     } finally {
       this.isScanning = false;
