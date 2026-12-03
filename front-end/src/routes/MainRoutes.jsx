@@ -45,6 +45,7 @@ const PaperTradingPage = Loadable(lazy(() => import('pages/paper-trade')));
 const SpotTradingPage = Loadable(lazy(() => import('pages/paper-trade/SpotTradingPage')));
 const LabTradingPage = Loadable(lazy(() => import('pages/paper-trade/LabTradingPage')));
 const CfdTradingPage = Loadable(lazy(() => import('pages/paper-trade/CfdTradingPage')));
+const ChartPracticePage = Loadable(lazy(() => import('pages/paper-trade/ChartPracticePage')));
 
 // ==============================|| MAIN ROUTING ||============================== //
 
@@ -176,6 +177,10 @@ const MainRoutes = {
     {
       path: 'auto-trade/cfd',
       element: <CfdTradingPage />
+    },
+    {
+      path: 'auto-trade/chart',
+      element: <ChartPracticePage />
     }
   ]
 };

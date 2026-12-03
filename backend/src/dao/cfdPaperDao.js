@@ -3,6 +3,7 @@ const { getAppPool } = require('../config/db');
 const pool = getAppPool();
 
 const DEFAULT_ACCOUNT_ID = 'acc_exness_cfd_demo';
+const MANUAL_ACCOUNT_ID = 'acc_manual_chart_demo';
 const DEFAULT_STRATEGIES = [
   'CFD_TREND_PULLBACK',
   'CFD_SR_PRICE_ACTION',
@@ -127,6 +128,30 @@ async function initCfdPaperTables() {
         `INSERT INTO cfd_paper_logs (account_id, symbol, strategy_key, level, message)
          VALUES ($1, 'SYSTEM', 'SYSTEM', 'INFO', 'Khởi tạo tài khoản Exness MT5 Demo: vốn $200.00 USD, cố định 0.01 Lot, đòn bẩy 1:200.');`,
         [DEFAULT_ACCOUNT_ID]
+      );
+    }
+
+    const manualSeedRes = await client.query(
+      `INSERT INTO cfd_paper_accounts (
+         id, name, initial_balance, balance, equity, peak_equity, lot_size, leverage,
+         is_bot_active, active_timeframe, enabled_strategies, tracked_symbols
+       )
+       VALUES ($1, $2, 200.00, 200.00, 200.00, 200.00, 0.01, 200, FALSE, '15m', $3, $4)
+       ON CONFLICT (id) DO NOTHING
+       RETURNING id;`,
+      [MANUAL_ACCOUNT_ID, 'Chart Tập Tay Demo ($200 • 0.01 Lot)', DEFAULT_STRATEGIES, DEFAULT_SYMBOLS]
+    );
+
+    if (manualSeedRes.rows.length > 0) {
+      await client.query(
+        `INSERT INTO cfd_paper_equity_snapshots (account_id, balance, equity, drawdown_pct)
+         VALUES ($1, 200.00, 200.00, 0.00);`,
+        [MANUAL_ACCOUNT_ID]
+      );
+      await client.query(
+        `INSERT INTO cfd_paper_logs (account_id, symbol, strategy_key, level, message)
+         VALUES ($1, 'SYSTEM', 'MANUAL', 'INFO', 'Khởi tạo tài khoản Chart Tập Tay riêng ($200.00 USD, 0.01 Lot, hoàn toàn không chạy Bot).');`,
+        [MANUAL_ACCOUNT_ID]
       );
     }
 
@@ -406,6 +431,7 @@ async function getLogs(accountId = DEFAULT_ACCOUNT_ID, limit = 50) {
 
 module.exports = {
   DEFAULT_ACCOUNT_ID,
+  MANUAL_ACCOUNT_ID,
   DEFAULT_STRATEGIES,
   DEFAULT_SYMBOLS,
   initCfdPaperTables,

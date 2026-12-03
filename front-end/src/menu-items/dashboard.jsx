@@ -107,6 +107,14 @@ const dashboard = {
           url: '/auto-trade/cfd',
           icon: icons.LineChartOutlined,
           breadcrumbs: false
+        },
+        {
+          id: 'auto-trade-chart',
+          title: 'Chart (Tập tay)',
+          type: 'item',
+          url: '/auto-trade/chart',
+          icon: icons.BarChartOutlined,
+          breadcrumbs: false
         }
       ]
     },
