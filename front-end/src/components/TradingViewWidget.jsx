@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, memo } from 'react';
+import React, { useEffect, useId, memo } from 'react';
 import { Box } from '@mui/material';
 
 const TV_SYMBOL_MAP = {
@@ -39,55 +39,112 @@ export function resolveTradingViewSymbol(symbol) {
   return TV_SYMBOL_MAP[upper] || upper;
 }
 
-function TradingViewWidget({ symbol = 'XAUUSD', timeframe = '15m', isDark = true, height = 500 }) {
-  const containerRef = useRef(null);
+let tvScriptPromise = null;
+function loadTvScript() {
+  if (typeof window !== 'undefined' && window.TradingView) {
+    return Promise.resolve();
+  }
+  if (!tvScriptPromise) {
+    tvScriptPromise = new Promise((resolve, reject) => {
+      const existing = document.querySelector('script[src="https://s3.tradingview.com/tv.js"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve());
+        if (window.TradingView) resolve();
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://s3.tradingview.com/tv.js';
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = (err) => reject(err);
+      document.head.appendChild(script);
+    });
+  }
+  return tvScriptPromise;
+}
+
+function TradingViewWidget({
+  symbol = 'XAUUSD',
+  timeframe = '15m',
+  isDark = true,
+  height = 520,
+  showEma = true,
+  showBB = false,
+  showRsi = false,
+  showMacd = false
+}) {
+  const rawId = useId();
+  const containerId = `tv_chart_${rawId.replace(/[^a-zA-Z0-9_]/g, '')}`;
   const tvSymbol = resolveTradingViewSymbol(symbol);
   const interval = TF_TO_TV_INTERVAL[timeframe] || '15';
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+    let cancelled = false;
 
-    container.innerHTML = '';
+    loadTvScript()
+      .then(() => {
+        if (cancelled || !window.TradingView) return;
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        el.innerHTML = '';
 
-    const widgetDiv = document.createElement('div');
-    widgetDiv.className = 'tradingview-widget-container__widget';
-    widgetDiv.style.height = '100%';
-    widgetDiv.style.width = '100%';
-    container.appendChild(widgetDiv);
+        const studies = [];
+        const studiesOverrides = {};
 
-    const script = document.createElement('script');
-    script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
-    script.type = 'text/javascript';
-    script.async = true;
-    script.innerHTML = JSON.stringify({
-      autosize: true,
-      symbol: tvSymbol,
-      interval,
-      timezone: 'Asia/Ho_Chi_Minh',
-      theme: isDark ? 'dark' : 'light',
-      style: '1',
-      locale: 'vi_VN',
-      allow_symbol_change: true,
-      hide_side_toolbar: false,
-      withdateranges: true,
-      save_image: false,
-      calendar: false,
-      studies: ['STD;EMA'],
-      support_host: 'https://www.tradingview.com'
-    });
+        if (showEma) {
+          studies.push(
+            { id: 'MAExp@tv-basicstudies', inputs: { length: 21 } },
+            { id: 'MAExp@tv-basicstudies', inputs: { length: 50 } },
+            { id: 'MAExp@tv-basicstudies', inputs: { length: 200 } }
+          );
+          studiesOverrides['moving average exponential.0.plot.color'] = '#f59e0b'; // EMA 21 amber
+          studiesOverrides['moving average exponential.0.plot.linewidth'] = 2;
+          studiesOverrides['moving average exponential.1.plot.color'] = '#a855f7'; // EMA 50 purple
+          studiesOverrides['moving average exponential.1.plot.linewidth'] = 2;
+          studiesOverrides['moving average exponential.2.plot.color'] = '#06b6d4'; // EMA 200 cyan
+          studiesOverrides['moving average exponential.2.plot.linewidth'] = 2;
+        }
+        if (showBB) {
+          studies.push('BB@tv-basicstudies');
+        }
+        if (showRsi) {
+          studies.push('RSI@tv-basicstudies');
+        }
+        if (showMacd) {
+          studies.push('MACD@tv-basicstudies');
+        }
 
-    container.appendChild(script);
+        new window.TradingView.widget({
+          container_id: containerId,
+          autosize: true,
+          symbol: tvSymbol,
+          interval,
+          timezone: 'Asia/Ho_Chi_Minh',
+          theme: isDark ? 'dark' : 'light',
+          style: '1',
+          locale: 'vi_VN',
+          toolbar_bg: isDark ? '#0f141c' : '#f8fafc',
+          enable_publishing: false,
+          allow_symbol_change: true,
+          hide_side_toolbar: false,
+          withdateranges: true,
+          save_image: false,
+          studies,
+          studies_overrides: studiesOverrides
+        });
+      })
+      .catch(() => {});
 
     return () => {
-      if (container) container.innerHTML = '';
+      cancelled = true;
+      const el = document.getElementById(containerId);
+      if (el) el.innerHTML = '';
     };
-  }, [tvSymbol, interval, isDark]);
+  }, [containerId, tvSymbol, interval, isDark, showEma, showBB, showRsi, showMacd]);
 
   return (
     <Box
-      ref={containerRef}
-      className="tradingview-widget-container"
+      id={containerId}
       sx={{ width: '100%', height, overflow: 'hidden', borderRadius: 1.5 }}
     />
   );

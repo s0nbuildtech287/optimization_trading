@@ -135,6 +135,8 @@ export default function ChartPracticePage() {
   // Indicator toggles
   const [showEma, setShowEma] = useState(true);
   const [showBB, setShowBB] = useState(false);
+  const [showRsi, setShowRsi] = useState(false);
+  const [showMacd, setShowMacd] = useState(false);
   const [showSR, setShowSR] = useState(true);
   const [showMarkers, setShowMarkers] = useState(true);
   const [showPreviewLines, setShowPreviewLines] = useState(true);
@@ -898,22 +900,25 @@ export default function ChartPracticePage() {
               </Stack>
             </Stack>
 
-            {/* STUDY OVERLAY TOGGLES (System Chart only) OR TradingView Info Strip */}
+            {/* STUDY OVERLAY TOGGLES (works on BOTH TradingView & System Chart!) */}
             {chartEngine === 'system' ? (
               <Stack direction="row" spacing={0.8} flexWrap="wrap" alignItems="center" sx={{ mb: 1.2, gap: 0.8 }}>
-                <Chip size="small" label="Xu hướng EMA 21/50/200" color={showEma ? 'warning' : 'default'} variant={showEma ? 'filled' : 'outlined'} onClick={() => setShowEma(!showEma)} />
+                <Chip size="small" label="EMA 21 / 50 / 200" color={showEma ? 'warning' : 'default'} variant={showEma ? 'filled' : 'outlined'} onClick={() => setShowEma(!showEma)} />
                 <Chip size="small" label="Dải Bollinger" color={showBB ? 'info' : 'default'} variant={showBB ? 'filled' : 'outlined'} onClick={() => setShowBB(!showBB)} />
                 <Chip size="small" label="Hỗ trợ (Sàn) / Kháng cự (Trần)" color={showSR ? 'success' : 'default'} variant={showSR ? 'filled' : 'outlined'} onClick={() => setShowSR(!showSR)} />
                 <Chip size="small" label="Mũi tên gợi ý" color={showMarkers ? 'primary' : 'default'} variant={showMarkers ? 'filled' : 'outlined'} onClick={() => setShowMarkers(!showMarkers)} />
                 <Chip size="small" label="Xem trước SL/TP" color={showPreviewLines ? 'secondary' : 'default'} variant={showPreviewLines ? 'filled' : 'outlined'} onClick={() => setShowPreviewLines(!showPreviewLines)} />
               </Stack>
             ) : (
-              <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" sx={{ mb: 1.2, gap: 1 }}>
+              <Stack direction="row" spacing={0.8} flexWrap="wrap" alignItems="center" justifyContent="space-between" sx={{ mb: 1.2, gap: 0.8 }}>
+                <Stack direction="row" spacing={0.8} flexWrap="wrap" alignItems="center" sx={{ gap: 0.8 }}>
+                  <Chip size="small" label="EMA 21 (Vàng) / 50 (Tím) / 200 (Xanh)" color={showEma ? 'warning' : 'default'} variant={showEma ? 'filled' : 'outlined'} onClick={() => setShowEma(!showEma)} />
+                  <Chip size="small" label="Bollinger Bands" color={showBB ? 'info' : 'default'} variant={showBB ? 'filled' : 'outlined'} onClick={() => setShowBB(!showBB)} />
+                  <Chip size="small" label="RSI 14" color={showRsi ? 'success' : 'default'} variant={showRsi ? 'filled' : 'outlined'} onClick={() => setShowRsi(!showRsi)} />
+                  <Chip size="small" label="MACD" color={showMacd ? 'secondary' : 'default'} variant={showMacd ? 'filled' : 'outlined'} onClick={() => setShowMacd(!showMacd)} />
+                </Stack>
                 <Typography variant="caption" color="text.secondary">
-                  Đang mở biểu đồ TradingView trực tiếp: <b>{resolveTradingViewSymbol(selectedSymbol)}</b> (khớp sát sàn Exness MT5, đầy đủ thanh công cụ kẻ vẽ bên trái & chỉ báo)
-                </Typography>
-                <Typography variant="caption" color="primary.main" sx={{ cursor: 'pointer', fontWeight: 600 }} onClick={() => setChartEngine('system')}>
-                  Muốn xem đường SL/TP & mũi tên ĐÃ VÀO? Bấm qua Chart Hệ thống →
+                  Mã TV: <b>{resolveTradingViewSymbol(selectedSymbol)}</b>
                 </Typography>
               </Stack>
             )}
@@ -921,7 +926,16 @@ export default function ChartPracticePage() {
             {/* LARGE 520PX CHART CANVAS */}
             <Box sx={{ position: 'relative', width: '100%', height: 520, borderRadius: 1.5, overflow: 'hidden', border: `1px solid ${theme.palette.divider}` }}>
               {chartEngine === 'tradingview' ? (
-                <TradingViewWidget symbol={selectedSymbol} timeframe={chartTimeframe} isDark={isDark} height={520} />
+                <TradingViewWidget
+                  symbol={selectedSymbol}
+                  timeframe={chartTimeframe}
+                  isDark={isDark}
+                  height={520}
+                  showEma={showEma}
+                  showBB={showBB}
+                  showRsi={showRsi}
+                  showMacd={showMacd}
+                />
               ) : (
                 <>
                   {chartLoading && (
