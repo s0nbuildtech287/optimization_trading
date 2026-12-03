@@ -95,6 +95,9 @@ class TelegramService {
           { text: '💰 Tổng tài sản', callback_data: 'cmd_equity' }
         ],
         [
+          { text: '📡 Quét TradingView (CFD)', callback_data: 'cmd_tv_scan' }
+        ],
+        [
           { text: '🔄 Làm mới Menu', callback_data: 'cmd_menu' }
         ]
       ]
@@ -181,6 +184,11 @@ class TelegramService {
           case '/total':
             await this.handleEquityCommand(chatId);
             break;
+          case '/tv':
+          case '/cfd':
+          case '/scan':
+            await this.handleTradingViewScanCommand(chatId);
+            break;
           default:
             if (cmd.startsWith('/bot')) {
               const botNum = parseInt(cmd.replace('/bot', ''), 10);
@@ -221,6 +229,9 @@ class TelegramService {
           case 'cmd_equity':
             await this.handleEquityCommand(chatId);
             break;
+          case 'cmd_tv_scan':
+            await this.handleTradingViewScanCommand(chatId);
+            break;
           case 'cmd_menu':
             await this.handleMenuCommand(chatId);
             break;
@@ -241,8 +252,18 @@ class TelegramService {
     const text = 
       'Xin chào Boss!\n\n' +
       'Hệ thống Paper Trading tự động đã kết nối trực tiếp với tài khoản Telegram của anh.\n' +
-      'Anh có thể bấm các nút bên dưới để tra cứu nhanh thông tin số dư, vị thế và lãi/lỗ:';
+      'Anh có thể bấm các nút bên dưới để tra cứu nhanh thông tin số dư, vị thế, lãi/lỗ hoặc quét tín hiệu trực tiếp từ TradingView:';
     await this.sendMessage(chatId, text, this.getMainKeyboard());
+  }
+
+  async handleTradingViewScanCommand(chatId) {
+    try {
+      const tvAlertService = require('./tradingViewAlertService');
+      const report = await tvAlertService.buildOnDemandSummaryText();
+      await this.sendMessage(chatId, report, this.getMainKeyboard());
+    } catch (err) {
+      await this.sendMessage(chatId, `⚠️ Lỗi quét TradingView: ${err.message}`, this.getMainKeyboard());
+    }
   }
 
   async handlePnlCommand(chatId) {

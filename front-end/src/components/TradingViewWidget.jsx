@@ -92,17 +92,18 @@ function TradingViewWidget({
         const studiesOverrides = {};
 
         if (showEma) {
+          // Use 3 distinct built-in MA types so TradingView's free widget renders 3 distinct colors cleanly
           studies.push(
             { id: 'MAExp@tv-basicstudies', inputs: { length: 21 } },
-            { id: 'MAExp@tv-basicstudies', inputs: { length: 50 } },
-            { id: 'MAExp@tv-basicstudies', inputs: { length: 200 } }
+            { id: 'MASimple@tv-basicstudies', inputs: { length: 50 } },
+            { id: 'MAWeighted@tv-basicstudies', inputs: { length: 200 } }
           );
-          studiesOverrides['moving average exponential.0.plot.color'] = '#f59e0b'; // EMA 21 amber
-          studiesOverrides['moving average exponential.0.plot.linewidth'] = 2;
-          studiesOverrides['moving average exponential.1.plot.color'] = '#a855f7'; // EMA 50 purple
-          studiesOverrides['moving average exponential.1.plot.linewidth'] = 2;
-          studiesOverrides['moving average exponential.2.plot.color'] = '#06b6d4'; // EMA 200 cyan
-          studiesOverrides['moving average exponential.2.plot.linewidth'] = 2;
+          studiesOverrides['moving average exponential.plot.color'] = '#f59e0b'; // EMA 21 — Vàng
+          studiesOverrides['moving average exponential.plot.linewidth'] = 2;
+          studiesOverrides['moving average.plot.color'] = '#a855f7'; // SMA 50 — Tím
+          studiesOverrides['moving average.plot.linewidth'] = 2;
+          studiesOverrides['moving average weighted.plot.color'] = '#06b6d4'; // WMA 200 — Xanh ngọc
+          studiesOverrides['moving average weighted.plot.linewidth'] = 2;
         }
         if (showBB) {
           studies.push('BB@tv-basicstudies');

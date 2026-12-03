@@ -912,7 +912,7 @@ export default function ChartPracticePage() {
             ) : (
               <Stack direction="row" spacing={0.8} flexWrap="wrap" alignItems="center" justifyContent="space-between" sx={{ mb: 1.2, gap: 0.8 }}>
                 <Stack direction="row" spacing={0.8} flexWrap="wrap" alignItems="center" sx={{ gap: 0.8 }}>
-                  <Chip size="small" label="EMA 21 (Vàng) / 50 (Tím) / 200 (Xanh)" color={showEma ? 'warning' : 'default'} variant={showEma ? 'filled' : 'outlined'} onClick={() => setShowEma(!showEma)} />
+                  <Chip size="small" label="EMA21 (Vàng) • SMA50 (Tím) • WMA200 (Xanh ngọc)" color={showEma ? 'warning' : 'default'} variant={showEma ? 'filled' : 'outlined'} onClick={() => setShowEma(!showEma)} />
                   <Chip size="small" label="Bollinger Bands" color={showBB ? 'info' : 'default'} variant={showBB ? 'filled' : 'outlined'} onClick={() => setShowBB(!showBB)} />
                   <Chip size="small" label="RSI 14" color={showRsi ? 'success' : 'default'} variant={showRsi ? 'filled' : 'outlined'} onClick={() => setShowRsi(!showRsi)} />
                   <Chip size="small" label="MACD" color={showMacd ? 'secondary' : 'default'} variant={showMacd ? 'filled' : 'outlined'} onClick={() => setShowMacd(!showMacd)} />

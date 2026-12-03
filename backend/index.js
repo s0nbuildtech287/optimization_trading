@@ -152,6 +152,7 @@ async function initializeDatabase() {
     await opDao.createBacktestIndexes();
     await require("./src/service/paperTradeEngine").init();
     await require("./src/service/cfdPaperEngine").init();
+    require("./src/service/tradingViewAlertService").init();
 
     // Clear tÃ¡ÂºÂ¥t cÃ¡ÂºÂ£ cache khi khÃ¡Â»Å¸i Ã„â€˜Ã¡Â»â„¢ng server
     console.log("[CACHE] Clearing all caches on server startup...");
