@@ -548,9 +548,12 @@ class PaperTradeEngine {
   const existingPos = openPositions.find((p) => p.symbol === symbol);
   if (existingPos || openPositions.length >= (FUTURES_RISK.MAX_OPEN_POSITIONS || 3)) return;
 
-  // 1. CIRCUIT BREAKER: Kiểm tra ngưỡng sụt giảm tối đa 15%
-  if (parseFloat(account.max_drawdown_pct || 0) >= 15.0) {
-    console.warn(`[PaperEngine-${bot.id}] TẠM DỪNG MỞ LỆNH: Sụt giảm tài khoản đã chạm ngưỡng an toàn 15% (Max DD: ${account.max_drawdown_pct}%).`);
+  // 1. CIRCUIT BREAKER: Bảo vệ vốn gốc thực tế (chỉ dừng khi vốn hiện tại lỗ ròng >= 35% so với vốn gốc, không khóa chết theo Max DD lịch sử)
+  const initialBal = parseFloat(account.initial_balance || 100);
+  const currentEq = parseFloat(account.equity || account.balance || 0);
+  const netCapitalLossPct = initialBal > 0 ? ((initialBal - currentEq) / initialBal) * 100 : 0;
+  if (netCapitalLossPct >= 35.0 || currentEq < 20.0) {
+    console.warn(`[PaperEngine-${bot.id}] TẠM DỪNG MỞ LỆNH: Vốn thực tế ($${currentEq.toFixed(2)}) đã lỗ ròng ${netCapitalLossPct.toFixed(1)}% so với vốn gốc $${initialBal.toFixed(2)}.`);
     return;
   }
 

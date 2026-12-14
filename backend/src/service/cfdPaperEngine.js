@@ -538,8 +538,11 @@ class CfdPaperEngine {
     const enabledStrategies = account.enabled_strategies || cfdPaperDao.DEFAULT_STRATEGIES;
     if (enabledStrategies.length === 0) return;
 
-    // Circuit Breaker: stop auto-opening if drawdown >= 20%
-    if (parseFloat(account.max_drawdown_pct || 0) >= 20.0) {
+    // Circuit Breaker: only pause if actual net equity falls >= 35% below initial balance (never deadlock on historical max_drawdown_pct)
+    const initialBal = parseFloat(account.initial_balance || 200);
+    const currentEq = parseFloat(account.equity || account.balance || 0);
+    const netCapitalLossPct = initialBal > 0 ? ((initialBal - currentEq) / initialBal) * 100 : 0;
+    if (netCapitalLossPct >= 35.0 || currentEq < 40.0) {
       return;
     }
 
